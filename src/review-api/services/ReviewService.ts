@@ -145,14 +145,40 @@ export class ReviewService {
     });
   }
 
+  /**
+   * Classe efectiva por actividade de um produto auditado, para o filtro:
+   * - revisão humana VÁLIDA (mesma chave, não expirada) → a classe revista;
+   * - senão, a auditoria automática (lookup exacto: fonte + id + URL) → a sua classe;
+   * - senão (sem auditoria ou dados não correspondentes) → 'not_audited'.
+   * É a mesma precedência de effective() e approvalAllowedFor().
+   */
+  private async effectiveClassByActivity(productKey: string): Promise<Map<string, EligibilityFilter>> {
+    const el = this.eligibility!;
+    const keys = await this.activityRepo.keysForProduct(productKey);
+    const reviews = el.reviews ? await el.reviews.latestByProduct(productKey) : new Map<string, EligibilityReviewRow>();
+    const out = new Map<string, EligibilityFilter>();
+    for (const k of keys) {
+      const key = { product_key: k.product_key, source_key: k.source_key, source_item_id: k.source_item_id, external_url: k.external_url };
+      const review = reviews.get(k.id);
+      if (review && humanReviewState(review, key) === 'valid') { out.set(k.id, review.classification); continue; }
+      const r = el.index.lookup(key);
+      out.set(k.id, r.status === 'matched' ? r.record.classification : 'not_audited');
+    }
+    return out;
+  }
+
   async listActivities(request: ActivityListRequest): Promise<ListResponse<ActivityStagingRow>> {
     const { eligibility: filter, ...query } = request;
     const el = this.eligibility;
     if (filter) {
       if (!el?.expose) throw new InvalidQueryError('Filtro de elegibilidade indisponível (desligado)');
-      const ids = query.product_key ? el.index.filterIds(query.product_key, filter) : null;
-      if (!ids) throw new InvalidQueryError('Filtro de elegibilidade só existe para produtos com auditoria');
-      query.source_item_ids = ids;
+      if (!query.product_key || !el.index.covers(query.product_key)) {
+        throw new InvalidQueryError('Filtro de elegibilidade só existe para produtos com auditoria');
+      }
+      // Mesma regra do badge e da guarda: revisão humana válida > auditoria.
+      const classes = await this.effectiveClassByActivity(query.product_key);
+      const wanted = new Set<string>(filter);
+      query.activity_ids = [...classes].filter(([, c]) => wanted.has(c)).map(([id]) => id);
     }
     const result = await this.activityRepo.list(query);
     if (!el?.expose) return result;

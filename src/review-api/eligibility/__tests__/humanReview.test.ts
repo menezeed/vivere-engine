@@ -100,6 +100,7 @@ function make(history: EligibilityReviewRow[], current: ActivityStagingRow = GRE
   const reviews: IEligibilityReviewRepository = {
     listByActivity: vi.fn(async () => history),
     latestByActivityIds: vi.fn(async () => new Map(history.length ? [[ACT_ID, history[0]!]] : [])),
+    latestByProduct: vi.fn(async () => new Map(history.length ? [[ACT_ID, history[0]!]] : [])),
     insert: vi.fn(async (r) => ({ ...r, id: 'new', reviewed_at: '2026-11-27T10:00:00Z' } as EligibilityReviewRow)),
   };
   const svc = new ReviewService({} as VenueReviewRepository, repo as unknown as ActivityReviewRepository, { index, expose: true, reviews });

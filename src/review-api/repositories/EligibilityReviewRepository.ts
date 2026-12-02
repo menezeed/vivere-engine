@@ -22,6 +22,8 @@ export interface NewEligibilityReview extends EligibilityReviewInput {
 export interface IEligibilityReviewRepository {
   listByActivity(activityId: string): Promise<EligibilityReviewRow[]>;
   latestByActivityIds(activityIds: readonly string[]): Promise<Map<string, EligibilityReviewRow>>;
+  /** Última revisão de cada actividade de um produto (filtro de elegibilidade efectiva). */
+  latestByProduct(productKey: string): Promise<Map<string, EligibilityReviewRow>>;
   insert(review: NewEligibilityReview): Promise<EligibilityReviewRow>;
 }
 
@@ -50,6 +52,22 @@ export class EligibilityReviewRepository implements IEligibilityReviewRepository
     for (const r of (data ?? []) as unknown as EligibilityReviewRow[]) {
       if (!out.has(r.activity_staging_id)) out.set(r.activity_staging_id, r);
     }
+    return out;
+  }
+
+  async latestByProduct(productKey: string): Promise<Map<string, EligibilityReviewRow>> {
+    const LIMIT = 5000;
+    const { data, error, count } = await this.table().select(COLUMNS, { count: 'exact' })
+      .eq('product_key', productKey)
+      .order('reviewed_at', { ascending: false }).order('id', { ascending: false }).range(0, LIMIT - 1);
+    if (error) throw new Error(`EligibilityReviewRepository.latestByProduct: ${error.message}`);
+    const rows = (data ?? []) as unknown as EligibilityReviewRow[];
+    // Corte silencioso daria um filtro errado: recusa.
+    if (typeof count !== 'number' || count !== rows.length) {
+      throw new Error(`EligibilityReviewRepository.latestByProduct: leitura incompleta (${rows.length} de ${count ?? '?'})`);
+    }
+    const out = new Map<string, EligibilityReviewRow>();
+    for (const r of rows) if (!out.has(r.activity_staging_id)) out.set(r.activity_staging_id, r);
     return out;
   }
 
