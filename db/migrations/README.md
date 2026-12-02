@@ -13,6 +13,13 @@
     a 0027 só depois dos critérios de adopção — docs/runbooks/production-rollout.md)
 ```
 
+(0032: RESERVADA para fix/0032-prod-least-privilege, PR #49 — proposta só de produção, não aplicada;
+ declarada em db/migrations/RESERVED para a guarda não acusar buraco nesta cadeia. No merge do #49,
+ remover a linha de RESERVED: a guarda falha enquanto a reserva e a migração coexistirem.)
+(0033: revisões humanas de elegibilidade 60+ (Issue #62, PR #68). APLICADA NO STAGING pelo PO, o mais tardar
+ a 2026-11-27 (primeira revisão gravada às 11:47 UTC; tabela, RLS, ACL e 157/148 actividades inalteradas verificados por SELECT a
+ 2026-12-02). Registo em APPLIED.sha256 pendente de REF Level 2.)
+
 Numérica, estrita. Nenhum *runner* automatizado de migrações foi
 encontrado neste repositório (Activity 16/26, Fase 16C.4) — a aplicação
 é manual, instrução a instrução, tipicamente via SQL Editor do Supabase.
