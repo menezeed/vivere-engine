@@ -11,3 +11,5 @@ a1da5ed3059837b7d77d10a6a11a2bdafdd9d36f4d053ed95f4f65e6de93d44d  0024_activity_
 c2f01e2b12fb8d3f7a409cb799fde99a608c1c10c3567a71de4825d750ca18ac  0025_delete_my_account.rollback.sql  rollback da 0025 aplicada (não executado; congelado com ela)
 d798df4c46a1ce877acd19943f90e90ae5e9ebb0458c5ff9fdbcf00719232c2a  0029_active_activities_local_date.sql  staging 2026-11-16 (simulação 16 OK/0 FALHA; validação pós: definição local, 19 colunas, ACL/dono/opções iguais, 1059 visíveis = antes)
 11b723a3d6d660b3cadb692571fab9509476f34e2c8886013a169d6ec855e975  0029_active_activities_local_date.rollback.sql  rollback da 0029 aplicada (não executado; congelado com ela)
+3a45d100bf5fbfdfcf64ec77de43fd83a93e11b702ad36b6bf51ae481b0bf640  0033_activity_eligibility_reviews.sql  staging ≤2026-11-27 (SQL de4b7ee; hash = SQL aplicado; catálogo verificado 2026-12-03: 20 colunas, 12 CHECK, PK, FK, índice, RLS sem policies, service_role=ar)
+3e5d23049ab26b222b34700f5360a0eb4110c1554644ac71ac1e73a14417dc34  0033_activity_eligibility_reviews.rollback.sql  rollback da 0033 aplicada (não executado; congelado com ela)
