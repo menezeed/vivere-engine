@@ -22,6 +22,11 @@ export interface ActivityListQuery {
    */
   /** Filtro de elegibilidade: mesma chave da classificação (fonte + id + URL). */
   source_item_ids?: { mode: 'in' | 'not_in'; source_key: string; ids: string[]; urls: string[] };
+  /**
+   * Filtro de elegibilidade EFECTIVA (revisão humana válida > auditoria),
+   * calculado no serviço por actividade. Lista vazia → nenhuma linha.
+   */
+  activity_ids?: string[];
 }
 
 /** Valor PostgREST entre aspas (para filtros dentro de or()). */
@@ -32,6 +37,17 @@ function postgrestValue(v: string): string {
 /** Lista PostgREST para `not.in.(...)`: valores entre aspas (contêm ':'). */
 function postgrestInList(ids: string[]): string {
   return `(${ids.map(v => `"${v.replace(/["\\]/g, '')}"`).join(',')})`;
+}
+
+/** Máximo de actividades por produto lidas para o filtro de elegibilidade. */
+export const KEYS_LIMIT = 2000;
+
+export interface ActivityKeyRow {
+  id: string;
+  product_key: string;
+  source_key: string | null;
+  source_item_id: string | null;
+  external_url: string | null;
 }
 
 const LIST_SELECT = `
@@ -124,6 +140,10 @@ export class ActivityReviewRepository {
     // memória só a página já cortada por .range(): a pesquisa ignorava as
     // outras páginas e totalItems/totalPages não reflectiam o filtro.
     if (search)                  q = q.ilike('raw_activity_items.title', ilikeContains(search));
+    if (query.activity_ids) {
+      if (query.activity_ids.length === 0) return buildListResponse([], 0, page, pageSize);
+      q = q.in('id', query.activity_ids);
+    }
     const idf = query.source_item_ids;
     if (idf) {
       // Lista vazia com 'in' → nenhuma linha (sem ir à base).
@@ -149,6 +169,36 @@ export class ActivityReviewRepository {
     const items = (data ?? []).map(row => flattenRow(row as Record<string, unknown>));
 
     return buildListResponse(items, count ?? 0, page, pageSize);
+  }
+
+  /**
+   * Chave de cada actividade de um produto (para calcular a elegibilidade
+   * efectiva no filtro). Só leitura; limitada e verificada pela contagem
+   * exacta: um corte silencioso daria um filtro errado, por isso recusa.
+   */
+  async keysForProduct(productKey: string, limit = KEYS_LIMIT): Promise<ActivityKeyRow[]> {
+    const { data, error, count } = await this.db
+      .schema('staging')
+      .from('activities_staging')
+      .select('id, product_key, raw_activity_items!inner ( source_key, source_item_id, external_url )', { count: 'exact' })
+      .eq('product_key', productKey)
+      .order('id', { ascending: true })
+      .range(0, limit - 1);
+    if (error) throw new Error(`ActivityReviewRepository.keysForProduct: ${error.message}`);
+    const rows = data ?? [];
+    if (typeof count !== 'number' || count !== rows.length) {
+      throw new Error(`ActivityReviewRepository.keysForProduct: leitura incompleta (${rows.length} de ${count ?? '?'})`);
+    }
+    return rows.map(r => {
+      const raw = (r as Record<string, unknown>)['raw_activity_items'] as Record<string, unknown> | null ?? {};
+      return {
+        id: (r as Record<string, unknown>)['id'] as string,
+        product_key: (r as Record<string, unknown>)['product_key'] as string,
+        source_key: (raw['source_key'] as string | undefined) ?? null,
+        source_item_id: (raw['source_item_id'] as string | undefined) ?? null,
+        external_url: (raw['external_url'] as string | undefined) ?? null,
+      };
+    });
   }
 
   async getById(id: string): Promise<ActivityStagingRow | null> {
