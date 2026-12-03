@@ -18,7 +18,7 @@ type Call = [string, ...unknown[]];
 function fakeDb(result: { data: unknown[]; count: number }) {
   const calls: Call[] = [];
   const builder: Record<string, unknown> = {};
-  for (const m of ['schema', 'from', 'select', 'order', 'range', 'eq', 'ilike']) {
+  for (const m of ['schema', 'from', 'select', 'order', 'range', 'eq', 'ilike', 'in', 'not', 'or']) {
     builder[m] = (...args: unknown[]) => { calls.push([m, ...args]); return builder; };
   }
   builder['then'] = (resolve: (v: unknown) => unknown) => resolve({ ...result, error: null });
@@ -69,6 +69,55 @@ describe('ActivityReviewRepository.list — pesquisa por título no servidor', (
     const { db, calls } = fakeDb({ data: [], count: 0 });
     await new ActivityReviewRepository(db).list({});
     expect(calls.some(([m]) => m === 'ilike')).toBe(false);
+  });
+});
+
+describe('ordenação estável para a paginação (Issue #60)', () => {
+  // As 133 actividades UK do staging têm só 3 valores de created_at: sem
+  // desempate, o OFFSET podia repetir ou saltar linhas entre as páginas 1..7.
+  it('actividades: ordena pela coluna pedida e depois por id', async () => {
+    const { db, calls } = fakeDb({ data: [], count: 133 });
+    await new ActivityReviewRepository(db).list({ page: 7, pageSize: 20 });
+    const orders = calls.filter(([m]) => m === 'order');
+    expect(orders).toEqual([['order', 'created_at', { ascending: false }], ['order', 'id', { ascending: true }]]);
+    expect(calls).toContainEqual(['range', 120, 139]);
+  });
+
+  it('venues: ordena pela coluna pedida e depois por id', async () => {
+    const { db, calls } = fakeDb({ data: [], count: 26 });
+    await new VenueReviewRepository(db).list({ sort: 'name', order: 'asc' });
+    const orders = calls.filter(([m]) => m === 'order');
+    expect(orders.at(-1)).toEqual(['order', 'id', { ascending: true }]);
+    expect(orders).toHaveLength(2);
+  });
+});
+
+describe('filtro de elegibilidade no servidor (Issue #62)', () => {
+  const F = { source_key: 'u3a_richmond', ids: ['group:1', 'event:2'], urls: ['https://x.uk/g1/', 'https://x.uk/e2/'] };
+
+  it('in: mesma chave da classificação (fonte + id + URL)', async () => {
+    const { db, calls } = fakeDb({ data: [], count: 7 });
+    await new ActivityReviewRepository(db).list({ page: 1, pageSize: 20, source_item_ids: { mode: 'in', ...F } });
+    expect(calls).toContainEqual(['eq', 'raw_activity_items.source_key', 'u3a_richmond']);
+    expect(calls).toContainEqual(['in', 'raw_activity_items.source_item_id', ['group:1', 'event:2']]);
+    expect(calls).toContainEqual(['in', 'raw_activity_items.external_url', ['https://x.uk/g1/', 'https://x.uk/e2/']]);
+  });
+
+  it('not_in: exclui só as linhas que casam (outra fonte ou URL divergente ficam em not_audited)', async () => {
+    const { db, calls } = fakeDb({ data: [], count: 0 });
+    await new ActivityReviewRepository(db).list({ source_item_ids: { mode: 'not_in', ...F } });
+    expect(calls).toContainEqual(['or',
+      'source_key.neq."u3a_richmond",source_item_id.not.in.("group:1","event:2"),external_url.is.null,external_url.not.in.("https://x.uk/g1/","https://x.uk/e2/")',
+      { referencedTable: 'raw_activity_items' }]);
+    expect(calls.some(([m]) => m === 'not')).toBe(false);
+  });
+
+  it('in vazio → resposta vazia sem consultar a base', async () => {
+    const { db, calls } = fakeDb({ data: [activityRow('x')], count: 1 });
+    const res = await new ActivityReviewRepository(db).list({ source_item_ids: { mode: 'in', source_key: 's', ids: [], urls: [] } });
+    expect(res.totalItems).toBe(0);
+    expect(res.items).toEqual([]);
+    expect(calls.some(([m]) => m === 'in')).toBe(false);
   });
 });
 

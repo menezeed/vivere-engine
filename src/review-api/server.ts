@@ -14,6 +14,9 @@ import { resolveCatalogConfig } from './catalog/catalogConfig.js';
 import { PostgrestCatalogSource } from './catalog/PostgrestCatalogSource.js';
 import { FixtureCatalogSource } from './catalog/FixtureCatalogSource.js';
 import type { CatalogSource } from './catalog/catalogTypes.js';
+import { loadEligibilityIndex, isEligibilityExposed } from './eligibility/eligibilityAudit.js';
+import { EligibilityReviewRepository } from './repositories/EligibilityReviewRepository.js';
+import { isHumanReviewEnabled } from './eligibility/humanReview.js';
 
 // Issue #52 — catálogo de produção SÓ LEITURA. Desligado por omissão; uma
 // configuração inválida impede o arranque (falha fechada). Nunca regista chaves.
@@ -85,7 +88,15 @@ async function buildApp(): Promise<Hono> {
   const runRepo      = new IngestionRunReadRepository(db);
   const statsRepo    = new StatsRepository(db);
   const erRepo       = new EntityResolutionReviewRepository(db);
-  const reviewService = new ReviewService(venueRepo, activityRepo);
+  // Issue #62: auditoria 60+ (ficheiro versionado). Dados inválidos → não arranca.
+  // Revisões humanas (0033): só com REVIEW_API_ELIGIBILITY_REVIEWS=on, depois de aplicar a migração.
+  const humanReviews = isHumanReviewEnabled(process.env);
+  const eligibility = {
+    index: loadEligibilityIndex(), expose: isEligibilityExposed(process.env),
+    ...(humanReviews ? { reviews: new EligibilityReviewRepository(db) } : {}),
+  };
+  logger.info({ exposed: eligibility.expose, humanReviews }, 'Elegibilidade 60+ carregada');
+  const reviewService = new ReviewService(venueRepo, activityRepo, eligibility);
   const erService     = new EntityResolutionService(erRepo);
 
   // Rotas, autenticação e autorização (SEC-A) vivem em app.ts.

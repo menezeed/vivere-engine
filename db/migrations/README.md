@@ -13,6 +13,25 @@
     a 0027 só depois dos critérios de adopção — docs/runbooks/production-rollout.md)
 ```
 
+(0032: privilégio mínimo em produção (PR #49) — proposta só de produção, NÃO aplicada em nenhum ambiente;
+ a aplicação exige autorização própria, backup ≤ 24 h e o runbook do PR #49. A reserva em
+ db/migrations/RESERVED foi removida no merge do #49.)
+(0033: revisões humanas de elegibilidade 60+ (Issue #62, PR #68). APLICADA SÓ NO STAGING pelo PO, a partir
+ do SQL preparado a 2026-11-26 (commit de4b7ee) e o mais tardar a 2026-11-27 (primeira revisão gravada às
+ 11:47 UTC). NÃO aplicar em produção.
+ Evidência (verificada só por leitura a 2026-12-03):
+   - SHA-256 (LF) do ficheiro = SHA-256 do SQL aplicado:
+     3a45d100bf5fbfdfcf64ec77de43fd83a93e11b702ad36b6bf51ae481b0bf640  0033_activity_eligibility_reviews.sql
+     3e5d23049ab26b222b34700f5360a0eb4110c1554644ac71ac1e73a14417dc34  0033_activity_eligibility_reviews.rollback.sql (não executado)
+     O ficheiro não mudou desde de4b7ee.
+   - Catálogo do staging igual ao ficheiro: 20 colunas, 12 CHECK, PK, FK para staging.activities_staging,
+     índice (activity_staging_id, reviewed_at desc), RLS activa sem FORCE, 0 policies, 0 triggers,
+     ACL postgres=arwdDxtm e service_role=ar.
+   - O staging não tem supabase_migrations.schema_migrations: APPLIED.sha256 é o único registo.
+ REGISTADA em APPLIED.sha256 (REF Level 2 do PO, 2026-12-03, commit próprio). A 0033 e o seu rollback
+ ficam congelados: a guarda da CI falha se forem alterados. Se o rollback for executado no staging,
+ retirar as duas linhas do manifesto no mesmo ciclo.)
+
 Numérica, estrita. Nenhum *runner* automatizado de migrações foi
 encontrado neste repositório (Activity 16/26, Fase 16C.4) — a aplicação
 é manual, instrução a instrução, tipicamente via SQL Editor do Supabase.
