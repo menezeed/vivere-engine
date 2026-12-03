@@ -24,13 +24,13 @@
      3a45d100bf5fbfdfcf64ec77de43fd83a93e11b702ad36b6bf51ae481b0bf640  0033_activity_eligibility_reviews.sql
      3e5d23049ab26b222b34700f5360a0eb4110c1554644ac71ac1e73a14417dc34  0033_activity_eligibility_reviews.rollback.sql (não executado)
      O ficheiro não mudou desde de4b7ee.
-   - Catálogo do staging igual ao ficheiro: 20 colunas, 11 CHECK, PK, FK para staging.activities_staging,
+   - Catálogo do staging igual ao ficheiro: 20 colunas, 12 CHECK, PK, FK para staging.activities_staging,
      índice (activity_staging_id, reviewed_at desc), RLS activa sem FORCE, 0 policies, 0 triggers,
      ACL postgres=arwdDxtm e service_role=ar.
    - O staging não tem supabase_migrations.schema_migrations: APPLIED.sha256 é o único registo.
- Divergência: a 0033 ainda NÃO consta de APPLIED.sha256. As linhas acima são as propostas, mas registá-las
- é uma alteração ao manifesto e exige REF Level 2 em commit próprio. Até lá, a guarda não protege o
- ficheiro: qualquer alteração à 0033 tem de ser rejeitada na revisão.)
+ REGISTADA em APPLIED.sha256 (REF Level 2 do PO, 2026-12-03, commit próprio). A 0033 e o seu rollback
+ ficam congelados: a guarda da CI falha se forem alterados. Se o rollback for executado no staging,
+ retirar as duas linhas do manifesto no mesmo ciclo.)
 
 Numérica, estrita. Nenhum *runner* automatizado de migrações foi
 encontrado neste repositório (Activity 16/26, Fase 16C.4) — a aplicação
