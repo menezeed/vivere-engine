@@ -192,7 +192,13 @@ describe('validação do ficheiro', () => {
 });
 
 describe('feature flag REVIEW_API_ELIGIBILITY_AUDIT', () => {
-  it.each([[undefined, true], ['on', true], ['off', false], ['OFF', false]])('%j → %j', (v, exp) => {
+  it.each([[undefined, true], ['on', true], ['off', false], ['OFF', false],
+    // Regressão: 'false' deixava os blocos LIGADOS (só 'off' desligava).
+    ['false', false], ['FALSE', false], ['0', false], ['true', true], ['', true]])('%j → %j', (v, exp) => {
     expect(isEligibilityExposed({ REVIEW_API_ELIGIBILITY_AUDIT: v as string | undefined })).toBe(exp);
+  });
+  it('valor desconhecido → erro no arranque (falha fechada), sem expor o valor', () => {
+    expect(() => isEligibilityExposed({ REVIEW_API_ELIGIBILITY_AUDIT: 'desligado' })).toThrow(/REVIEW_API_ELIGIBILITY_AUDIT inválida/);
+    expect(() => isEligibilityExposed({ REVIEW_API_ELIGIBILITY_AUDIT: 'desligado' })).not.toThrow(/desligado/);
   });
 });

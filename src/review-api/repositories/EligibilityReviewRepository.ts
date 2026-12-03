@@ -91,13 +91,14 @@ export class EligibilityReviewRepository implements IEligibilityReviewRepository
     return rows;
   }
 
-  /** Histórico completo de uma actividade, mais recente primeiro. */
+  /**
+   * Histórico COMPLETO de uma actividade, mais recente primeiro. Antes:
+   * .limit(200) sem contagem cortava a trilha de auditoria em silêncio.
+   * Agora usa a mesma leitura completa (readAll: erro explícito se incompleta).
+   */
   async listByActivity(activityId: string): Promise<EligibilityReviewRow[]> {
-    const { data, error } = await this.table().select(COLUMNS)
-      .eq('activity_staging_id', activityId)
-      .order('reviewed_at', { ascending: false }).order('id', { ascending: false }).limit(200);
-    if (error) throw new Error(`EligibilityReviewRepository.listByActivity: ${error.message}`);
-    return (data ?? []) as unknown as EligibilityReviewRow[];
+    const rows = await this.readAll('listByActivity', q => q.eq('activity_staging_id', activityId));
+    return rows.sort((a, b) => (isNewer(a, b) ? -1 : isNewer(b, a) ? 1 : 0));
   }
 
   /** Última revisão de cada actividade (para a página da lista). */

@@ -80,7 +80,11 @@ describe('EligibilityReviewRepository: leitura completa paginada (sem corte sile
         let rows = [...all];
         const q: Record<string, unknown> = {};
         q['select'] = () => q;
-        q['eq'] = (_c: string, v: string) => { rows = rows.filter(() => v === 'p'); return q; };
+        q['eq'] = (c: string, v: string) => {
+          rows = rows.filter(r => (c === 'activity_staging_id' ? r.activity_staging_id === v : v === 'p'));
+          return q;
+        };
+        q['limit'] = (n: number) => Promise.resolve({ data: rows.slice(0, n), count: null, error: null });
         q['in'] = (_c: string, ids: string[]) => { rows = rows.filter(r => ids.includes(r.activity_staging_id)); return q; };
         q['order'] = () => q;
         q['range'] = (from: number, to: number) => {
@@ -102,6 +106,22 @@ describe('EligibilityReviewRepository: leitura completa paginada (sem corte sile
   many.push({ id: 'rzz-final', activity_staging_id: 'a1', reviewed_at: '2026-12-02T10:00:00.000Z', classification: 'confirmed_60plus' });
   const ALL = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9'];
 
+  it('regressão: histórico com mais de 200 revisões vem COMPLETO e do mais recente para o mais antigo', async () => {
+    const expected = many.filter(r => r.activity_staging_id === 'a1').length;
+    expect(expected).toBeGreaterThan(200);
+    const hist = await new EligibilityReviewRepository(pagingDb(many).db).listByActivity('a1');
+    expect(hist).toHaveLength(expected);
+    expect(hist[0]!.id).toBe('rzz-final');
+    for (let i = 1; i < hist.length; i++) expect(hist[i - 1]!.reviewed_at >= hist[i]!.reviewed_at).toBe(true);
+    expect(new Set(hist.map(r => r.id)).size).toBe(expected);
+  });
+  it('histórico: leitura incompleta (max-rows abaixo da página) → erro explícito, nunca trilha cortada', async () => {
+    const big: R[] = Array.from({ length: 1200 }, (_, i) => ({
+      id: `h${String(i).padStart(5, '0')}`, activity_staging_id: 'a1',
+      reviewed_at: new Date(Date.UTC(2026, 10, 1) + i * 60_000).toISOString(), classification: 'unclear',
+    }));
+    await expect(new EligibilityReviewRepository(pagingDb(big, 500).db).listByActivity('a1')).rejects.toThrow(/listByActivity: leitura incompleta/);
+  });
   it('latestByActivityIds lê todas as páginas: a revisão mais recente da página 3 conta', async () => {
     const { db, ranges } = pagingDb(many);
     const m = await new EligibilityReviewRepository(db).latestByActivityIds(ALL);

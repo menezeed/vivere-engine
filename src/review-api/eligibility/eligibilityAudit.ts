@@ -340,5 +340,23 @@ export function loadEligibilityIndex(files: readonly string[] = DATASET_FILES): 
  * NÃO depende da flag: continua activa com a flag desligada.
  */
 export function isEligibilityExposed(env: Record<string, string | undefined>): boolean {
-  return (env['REVIEW_API_ELIGIBILITY_AUDIT'] ?? 'on').toLowerCase() !== 'off';
+  return parseOnOffFlag(env, 'REVIEW_API_ELIGIBILITY_AUDIT', true);
+}
+
+const FLAG_ON = new Set(['on', 'true', '1', 'yes']);
+const FLAG_OFF = new Set(['off', 'false', '0', 'no']);
+
+/**
+ * Flag on/off lida no arranque (verificação prévia da configuração).
+ * Antes: REVIEW_API_ELIGIBILITY_AUDIT=false deixava os blocos LIGADOS (só
+ * 'off' desligava) e REVIEW_API_ELIGIBILITY_REVIEWS=true ficava desligada em
+ * silêncio. Agora aceita on/off, true/false, 1/0, yes/no (sem distinguir
+ * maiúsculas; vazio = omissão); qualquer outro valor impede o arranque.
+ */
+export function parseOnOffFlag(env: Record<string, string | undefined>, key: string, fallback: boolean): boolean {
+  const raw = env[key]?.trim().toLowerCase();
+  if (raw === undefined || raw === '') return fallback;
+  if (FLAG_ON.has(raw)) return true;
+  if (FLAG_OFF.has(raw)) return false;
+  throw new Error(`${key} inválida: use on ou off (recebido um valor não reconhecido)`);
 }

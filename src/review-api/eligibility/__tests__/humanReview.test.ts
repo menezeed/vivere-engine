@@ -58,6 +58,13 @@ describe('parseEligibilityReviewInput', () => {
     expect(isHumanReviewEnabled({})).toBe(false);
     expect(isHumanReviewEnabled({ REVIEW_API_ELIGIBILITY_REVIEWS: 'on' })).toBe(true);
   });
+  it('regressão: verificação prévia da flag — true/false reconhecidos; valor desconhecido impede o arranque', () => {
+    expect(isHumanReviewEnabled({ REVIEW_API_ELIGIBILITY_REVIEWS: 'true' })).toBe(true); // antes: desligada em silêncio
+    expect(isHumanReviewEnabled({ REVIEW_API_ELIGIBILITY_REVIEWS: 'false' })).toBe(false);
+    expect(isHumanReviewEnabled({ REVIEW_API_ELIGIBILITY_REVIEWS: ' ON ' })).toBe(true);
+    expect(isHumanReviewEnabled({ REVIEW_API_ELIGIBILITY_REVIEWS: '' })).toBe(false);
+    expect(() => isHumanReviewEnabled({ REVIEW_API_ELIGIBILITY_REVIEWS: 'onn' })).toThrow(/REVIEW_API_ELIGIBILITY_REVIEWS inválida/);
+  });
 });
 
 const PRODUCT = UK_PILOT_PRODUCT;

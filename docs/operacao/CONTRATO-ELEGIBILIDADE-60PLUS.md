@@ -252,6 +252,11 @@ Não há dados a reverter.
 **Persistência:** `staging.activity_eligibility_reviews` (migração 0033, só de acréscimo).
 - O `service_role` tem só SELECT e INSERT; anon e authenticated não têm nenhum acesso.
 - Só fica activa com `REVIEW_API_ELIGIBILITY_REVIEWS=on`, depois de a migração ser aplicada.
+- **Flags** (`REVIEW_API_ELIGIBILITY_AUDIT`, por omissão ligada; `REVIEW_API_ELIGIBILITY_REVIEWS`, por omissão desligada):
+  - aceitam `on`/`off`, `true`/`false`, `1`/`0` e `yes`/`no`, sem distinguir maiúsculas; vazio = valor por omissão;
+  - qualquer outro valor impede o arranque da API (falha fechada);
+  - antes desta correção, `AUDIT=false` deixava os blocos **ligados** e `REVIEWS=true` ficava desligada sem aviso.
+- **Leituras completas:** o histórico, o badge e o filtro lêem todas as revisões, página a página (1000 por pedido). Se a leitura ficar incompleta ou passar 20 000 linhas, a API devolve um erro explícito, nunca uma trilha ou um filtro cortados. Antes, o histórico parava nas 200 revisões e o badge nas 1000.
 
 **Endpoints:**
 - `GET /api/activities/:id/eligibility-reviews`: histórico, mais recente primeiro. Qualquer papel válido.

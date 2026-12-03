@@ -15,7 +15,7 @@
  *   Sem revisão humana, mantém-se a regra do dataset auditado.
  * Classificação ≠ aprovação: registar a revisão não muda proposal_status.
  */
-import { ELIGIBILITY_CLASSES, type EligibilityClass } from './eligibilityAudit';
+import { ELIGIBILITY_CLASSES, parseOnOffFlag, type EligibilityClass } from './eligibilityAudit';
 
 export const REVIEW_CONFIDENCES = ['high', 'medium_high', 'medium', 'low'] as const;
 export const REVIEW_AVAILABILITIES = ['open', 'waiting_list', 'closed', 'unknown'] as const;
@@ -167,5 +167,5 @@ export function summarizeReview(r: EligibilityReviewRow, key: ActivityKeyNow, no
 
 /** Revisões humanas ligadas? Desligado por omissão: só depois de aplicar a migração 0033. */
 export function isHumanReviewEnabled(env: Record<string, string | undefined>): boolean {
-  return (env['REVIEW_API_ELIGIBILITY_REVIEWS'] ?? 'off').toLowerCase() === 'on';
+  return parseOnOffFlag(env, 'REVIEW_API_ELIGIBILITY_REVIEWS', false);
 }

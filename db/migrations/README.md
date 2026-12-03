@@ -16,9 +16,21 @@
 (0032: RESERVADA para fix/0032-prod-least-privilege, PR #49 — proposta só de produção, não aplicada;
  declarada em db/migrations/RESERVED para a guarda não acusar buraco nesta cadeia. No merge do #49,
  remover a linha de RESERVED: a guarda falha enquanto a reserva e a migração coexistirem.)
-(0033: revisões humanas de elegibilidade 60+ (Issue #62, PR #68). APLICADA NO STAGING pelo PO, o mais tardar
- a 2026-11-27 (primeira revisão gravada às 11:47 UTC; tabela, RLS, ACL e 157/148 actividades inalteradas verificados por SELECT a
- 2026-12-02). Registo em APPLIED.sha256 pendente de REF Level 2.)
+(0033: revisões humanas de elegibilidade 60+ (Issue #62, PR #68). APLICADA SÓ NO STAGING pelo PO, a partir
+ do SQL preparado a 2026-11-26 (commit de4b7ee) e o mais tardar a 2026-11-27 (primeira revisão gravada às
+ 11:47 UTC). NÃO aplicar em produção.
+ Evidência (verificada só por leitura a 2026-12-03):
+   - SHA-256 (LF) do ficheiro = SHA-256 do SQL aplicado:
+     3a45d100bf5fbfdfcf64ec77de43fd83a93e11b702ad36b6bf51ae481b0bf640  0033_activity_eligibility_reviews.sql
+     3e5d23049ab26b222b34700f5360a0eb4110c1554644ac71ac1e73a14417dc34  0033_activity_eligibility_reviews.rollback.sql (não executado)
+     O ficheiro não mudou desde de4b7ee.
+   - Catálogo do staging igual ao ficheiro: 20 colunas, 11 CHECK, PK, FK para staging.activities_staging,
+     índice (activity_staging_id, reviewed_at desc), RLS activa sem FORCE, 0 policies, 0 triggers,
+     ACL postgres=arwdDxtm e service_role=ar.
+   - O staging não tem supabase_migrations.schema_migrations: APPLIED.sha256 é o único registo.
+ Divergência: a 0033 ainda NÃO consta de APPLIED.sha256. As linhas acima são as propostas, mas registá-las
+ é uma alteração ao manifesto e exige REF Level 2 em commit próprio. Até lá, a guarda não protege o
+ ficheiro: qualquer alteração à 0033 tem de ser rejeitada na revisão.)
 
 Numérica, estrita. Nenhum *runner* automatizado de migrações foi
 encontrado neste repositório (Activity 16/26, Fase 16C.4) — a aplicação
