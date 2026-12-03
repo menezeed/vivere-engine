@@ -109,10 +109,33 @@ const CLASSES: readonly EligibilityClass[] = ['confirmed_60plus', 'likely_suitab
 const CONFS: readonly EligibilityConfidence[] = ['high', 'medium_high', 'medium', 'low'];
 const AVAILS: readonly EligibilityAvailability[] = ['open', 'waiting_list', 'closed', 'unknown'];
 
-/** Data local AAAA-MM-DD. */
+/**
+ * Hoje AAAA-MM-DD em UTC, a mesma referência do servidor (que decide). Com a
+ * data local, um revisor em BST entre 00:00 e 01:00 recebia por omissão a data
+ * de "amanhã" em UTC e o servidor recusava-a como futura.
+ */
 export function todayYmd(d = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return d.toISOString().slice(0, 10);
 }
+
+/** Data de calendário real (2026-02-31 é inválida; Date.parse avançava-a para 03/03). */
+export function isCalendarYmd(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
+function ageDays(fromYmd: string, todayYmdStr: string): number {
+  return Math.floor((Date.parse(`${todayYmdStr}T00:00:00Z`) - Date.parse(`${fromYmd}T00:00:00Z`)) / 86_400_000);
+}
+
+/** Limites do servidor (parseEligibilityReviewInput), em caracteres após trim. */
+export const REVIEW_FIELD_LIMITS = {
+  evidence_text: [20, 2000], evidence_url: [12, 500], audience: [2, 300],
+  booking: [2, 300], additional_costs: [1, 300], notes: [2, 1000],
+} as const;
+export const MAX_REVIEW_AGE_DAYS = 180;
+export const MAX_VERIFIED_AGE_DAYS_ON_SUBMIT = 365;
 
 /**
  * Valores iniciais do formulário: a proposta automática do colector
@@ -141,10 +164,26 @@ export function reviewFormDefaults(a: { external_url?: string | null; raw_payloa
 export function validateReviewForm(f: EligibilityReviewInput, today = todayYmd()): string[] {
   const out: string[] = [];
   const personal = /[\w.+-]+@[\w-]+\.[\w.]+|\+?\(?\d[\d ().-]{8,}\d/;
-  if (f.evidence_text.trim().length < 20) out.push('A evidência tem de ter pelo menos 20 caracteres.');
-  if (!/^https:\/\/\S{4,490}$/.test(f.evidence_url.trim())) out.push('O URL da evidência tem de ser https.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.verified_at)) out.push('Data de verificação inválida.');
+  const ev = f.evidence_text.trim();
+  if (ev.length < 20) out.push('A evidência tem de ter pelo menos 20 caracteres.');
+  else if (ev.length > REVIEW_FIELD_LIMITS.evidence_text[1]) out.push(`A evidência tem de ter no máximo ${REVIEW_FIELD_LIMITS.evidence_text[1]} caracteres.`);
+  const url = f.evidence_url.trim();
+  if (!/^https:\/\/\S{4,490}$/.test(url) || url.length > REVIEW_FIELD_LIMITS.evidence_url[1]) out.push('O URL da evidência tem de ser https.');
+  // Campos opcionais: vazio = não indicado; preenchido tem de respeitar os limites do servidor.
+  for (const [k, label] of [['audience', 'público-alvo'], ['booking', 'inscrição'], ['additional_costs', 'custos'], ['notes', 'notas']] as const) {
+    const v = (f[k] ?? '').trim();
+    const [min, max] = REVIEW_FIELD_LIMITS[k];
+    if (v && (v.length < min || v.length > max)) out.push(`O campo ${label} tem de ter entre ${min} e ${max} caracteres.`);
+  }
+  if (!isCalendarYmd(f.verified_at)) out.push('Data de verificação inválida.');
   else if (f.verified_at > today) out.push('A data de verificação não pode ser no futuro.');
+  else {
+    const age = ageDays(f.verified_at, today);
+    if (age > MAX_VERIFIED_AGE_DAYS_ON_SUBMIT) out.push(`A data de verificação tem mais de ${MAX_VERIFIED_AGE_DAYS_ON_SUBMIT} dias.`);
+    else if (f.classification === 'confirmed_60plus' && age > MAX_REVIEW_AGE_DAYS) {
+      out.push(`Para "60+ confirmado", a verificação tem de ter no máximo ${MAX_REVIEW_AGE_DAYS} dias.`);
+    }
+  }
   if (f.classification === 'confirmed_60plus' && f.confidence === 'low') out.push('"60+ confirmado" não pode ter confiança baixa.');
   for (const [k, v] of [['evidência', f.evidence_text], ['público-alvo', f.audience], ['inscrição', f.booking], ['custos', f.additional_costs], ['notas', f.notes]] as const) {
     if (v && personal.test(v)) out.push(`O campo ${k} não pode ter e-mails ou telefones.`);

@@ -56,6 +56,16 @@ export class ReviewValidationError extends Error {
 const PERSONAL = /[\w.+-]+@[\w-]+\.[\w.]+|\+?\(?\d[\d ().-]{8,}\d/;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * Data de calendário real AAAA-MM-DD. Date.parse aceita 2026-02-31 e avança
+ * para 03/03 (a coluna `date` do Postgres recusa → 500); aqui recusa-se (400).
+ */
+export function isCalendarYmd(s: string): boolean {
+  if (!YMD.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
 function daysBetween(fromYmd: string, to: Date): number {
   const from = Date.parse(`${fromYmd}T00:00:00Z`);
   const t = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
@@ -98,7 +108,7 @@ export function parseEligibilityReviewInput(body: unknown, now = new Date()): El
   if (m !== undefined && m !== null && typeof m !== 'boolean') issues.push('membership_required tem de ser true, false ou null');
 
   const verified_at = typeof b['verified_at'] === 'string' ? b['verified_at'] : '';
-  if (!YMD.test(verified_at) || Number.isNaN(Date.parse(`${verified_at}T00:00:00Z`))) {
+  if (!isCalendarYmd(verified_at)) {
     issues.push('verified_at tem de ser uma data AAAA-MM-DD');
   } else {
     const age = daysBetween(verified_at, now);

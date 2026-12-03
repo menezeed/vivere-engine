@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-  parseEligibilityReviewInput, humanReviewState, humanReviewAllowsApproval, isHumanReviewEnabled,
+  parseEligibilityReviewInput, humanReviewState, humanReviewAllowsApproval, isHumanReviewEnabled, isCalendarYmd,
   ReviewValidationError, type EligibilityReviewRow,
 } from '../humanReview';
 import { loadEligibilityIndex } from '../eligibilityAudit';
@@ -25,6 +25,13 @@ const VALID = {
 };
 
 describe('parseEligibilityReviewInput', () => {
+  it('regressão: data de calendário inexistente → 400 (antes passava e a coluna date dava 500)', () => {
+    for (const d of ['2026-02-31', '2026-02-29', '2026-04-31', '2026-11-00', '2026-13-01']) {
+      expect(() => parseEligibilityReviewInput({ ...VALID, verified_at: d }, NOW), d).toThrow(/AAAA-MM-DD/);
+    }
+    expect(isCalendarYmd('2024-02-29')).toBe(true); // ano bissexto
+    expect(isCalendarYmd('2026-11-26')).toBe(true);
+  });
   it('aceita uma revisão completa', () => {
     expect(parseEligibilityReviewInput(VALID, NOW)).toMatchObject({ classification: 'confirmed_60plus', verified_at: '2026-11-26' });
   });

@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ActivityReviewRepository } from '../ActivityReviewRepository';
-import { EligibilityReviewRepository } from '../EligibilityReviewRepository';
+import { EligibilityReviewRepository, REVIEWS_MAX_ROWS, tsMicros } from '../EligibilityReviewRepository';
 
 type Call = unknown[];
 function fakeDb(result: { data: unknown[]; count: number | null }) {
@@ -50,16 +50,89 @@ describe('ActivityReviewRepository.list com activity_ids', () => {
 
 describe('EligibilityReviewRepository.latestByProduct', () => {
   const row = (id: string, act: string, at: string) => ({ id, activity_staging_id: act, reviewed_at: at, classification: 'unclear' });
-  it('última revisão por actividade (a lista vem ordenada da mais recente)', async () => {
-    const { db, calls } = fakeDb({ count: 3, data: [row('r3', 'a1', '2026-12-02'), row('r2', 'a2', '2026-12-01'), row('r1', 'a1', '2026-11-27')] });
+  it('última revisão por actividade, independentemente da ordem das linhas', async () => {
+    const { db, calls } = fakeDb({ count: 3, data: [row('r1', 'a1', '2026-11-27'), row('r3', 'a1', '2026-12-02'), row('r2', 'a2', '2026-12-01')] });
     const m = await new EligibilityReviewRepository(db).latestByProduct('p');
     expect(m.get('a1')!.id).toBe('r3');
     expect(m.get('a2')!.id).toBe('r2');
     expect(calls).toContainEqual(['eq', 'product_key', 'p']);
-    expect(calls).toContainEqual(['order', 'reviewed_at', { ascending: false }]);
+    expect(calls).toContainEqual(['order', 'reviewed_at', { ascending: true }]);
   });
   it('leitura incompleta → erro', async () => {
     const { db } = fakeDb({ count: 10, data: [row('r1', 'a1', '2026-12-01')] });
     await expect(new EligibilityReviewRepository(db).latestByProduct('p')).rejects.toThrow(/incompleta/);
+  });
+});
+
+/**
+ * Revisão independente: latestByActivityIds tinha .limit(1000) sem contagem.
+ * Com mais de 1000 revisões, a última de uma actividade podia ficar de fora:
+ * o badge mostrava a auditoria e o filtro (latestByProduct) a revisão humana.
+ */
+describe('EligibilityReviewRepository: leitura completa paginada (sem corte silencioso)', () => {
+  type R = { id: string; activity_staging_id: string; reviewed_at: string; classification: string };
+  /** BD falsa com paginação real: aplica in/eq, ordena por (reviewed_at, id) e corta por range e max-rows. */
+  function pagingDb(all: R[], maxRows = 1000) {
+    const ranges: Array<[number, number]> = [];
+    const db = {
+      schema: () => db,
+      from: () => {
+        let rows = [...all];
+        const q: Record<string, unknown> = {};
+        q['select'] = () => q;
+        q['eq'] = (_c: string, v: string) => { rows = rows.filter(() => v === 'p'); return q; };
+        q['in'] = (_c: string, ids: string[]) => { rows = rows.filter(r => ids.includes(r.activity_staging_id)); return q; };
+        q['order'] = () => q;
+        q['range'] = (from: number, to: number) => {
+          ranges.push([from, to]);
+          const sorted = rows.sort((a, b) => a.reviewed_at.localeCompare(b.reviewed_at) || a.id.localeCompare(b.id));
+          const page = sorted.slice(from, Math.min(to + 1, from + maxRows));
+          return Promise.resolve({ data: page, count: rows.length, error: null });
+        };
+        return q;
+      },
+    };
+    return { db: db as unknown as SupabaseClient, ranges };
+  }
+  // 2500 revisões: a1..a9 com muitas revisões antigas; a revisão mais recente de a1 é a última de todas.
+  const many: R[] = Array.from({ length: 2499 }, (_, i) => ({
+    id: `r${String(i).padStart(5, '0')}`, activity_staging_id: `a${i % 9 + 1}`,
+    reviewed_at: new Date(Date.UTC(2026, 10, 1) + i * 60_000).toISOString(), classification: 'unclear',
+  }));
+  many.push({ id: 'rzz-final', activity_staging_id: 'a1', reviewed_at: '2026-12-02T10:00:00.000Z', classification: 'confirmed_60plus' });
+  const ALL = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9'];
+
+  it('latestByActivityIds lê todas as páginas: a revisão mais recente da página 3 conta', async () => {
+    const { db, ranges } = pagingDb(many);
+    const m = await new EligibilityReviewRepository(db).latestByActivityIds(ALL);
+    expect(m.get('a1')!.id).toBe('rzz-final');
+    expect(ranges).toEqual([[0, 999], [1000, 1999], [2000, 2999]]);
+  });
+  it('badge = filtro: latestByActivityIds e latestByProduct dão a mesma última revisão', async () => {
+    const repo = new EligibilityReviewRepository(pagingDb(many).db);
+    const byIds = await repo.latestByActivityIds(ALL);
+    const byProduct = await repo.latestByProduct('p');
+    for (const a of byIds.keys()) expect(byIds.get(a)!.id).toBe(byProduct.get(a)!.id);
+    expect(byIds.size).toBe(9);
+  });
+  it('max-rows do servidor abaixo da página (500) → erro explícito, nunca resultado parcial', async () => {
+    const { db } = pagingDb(many, 500);
+    await expect(new EligibilityReviewRepository(db).latestByActivityIds(ALL)).rejects.toThrow(/incompleta/);
+    await expect(new EligibilityReviewRepository(db).latestByProduct('p')).rejects.toThrow(/incompleta/);
+  });
+  it('acima do tecto de segurança → recusa explícita', async () => {
+    const huge: R[] = Array.from({ length: REVIEWS_MAX_ROWS + 1 }, (_, i) => ({
+      id: `h${String(i).padStart(6, '0')}`, activity_staging_id: 'a1', reviewed_at: '2026-11-01T00:00:00.000Z', classification: 'unclear',
+    }));
+    await expect(new EligibilityReviewRepository(pagingDb(huge).db).latestByProduct('p')).rejects.toThrow(/mais de 20000/);
+  });
+  it('desempate ao microssegundo (o Postgres guarda µs; Date.parse só ms)', async () => {
+    const rows: R[] = [
+      { id: 'b', activity_staging_id: 'a1', reviewed_at: '2026-11-27T11:47:05.566029+00:00', classification: 'unclear' },
+      { id: 'a', activity_staging_id: 'a1', reviewed_at: '2026-11-27T11:47:05.56603+00:00', classification: 'confirmed_60plus' },
+    ];
+    const m = await new EligibilityReviewRepository(pagingDb(rows).db).latestByProduct('p');
+    expect(m.get('a1')!.id).toBe('a');
+    expect(tsMicros('2026-11-27T11:47:05.56603+00:00') - tsMicros('2026-11-27T11:47:05.566029+00:00')).toBe(1);
   });
 });

@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import {
   eligibilityBadge, additionalCostsText, availabilityText, membershipText, textOrNotConfirmed,
   membershipFeeLines, visibleReviewActions, parseFilterParam, NOT_CONFIRMED,
-  reviewFormDefaults, validateReviewForm,
+  reviewFormDefaults, validateReviewForm, todayYmd, isCalendarYmd,
 } from '../eligibilityView';
 import type { EligibilitySummary } from '../../../types/eligibility';
 
@@ -108,5 +108,36 @@ describe("revisão humana (Issue #62)", () => {
     expect(validateReviewForm({ ...ok, evidence_text: "Ligar 020 8876 0000 para saber a idade mínima.", evidence_url: "http://x" }, "2026-11-27").length).toBe(2);
     expect(validateReviewForm({ ...ok, evidence_text: "x".repeat(25), verified_at: "2026-12-01" }, "2026-11-27")).toContain("A data de verificação não pode ser no futuro.");
     expect(validateReviewForm({ ...ok, evidence_text: "x".repeat(25), classification: "confirmed_60plus", confidence: "low" }, "2026-11-27")).toHaveLength(1);
+  });
+});
+
+describe('formulário de revisão: regressões da revisão independente', () => {
+  const base = { ...reviewFormDefaults({ external_url: 'https://x.org/a/' }, '2026-11-27'), evidence_text: 'Texto com mais de vinte caracteres.' };
+
+  it('data de calendário inexistente é inválida (antes passava no formulário e no servidor)', () => {
+    for (const d of ['2026-02-31', '2026-04-31', '2026-11-00']) {
+      expect(validateReviewForm({ ...base, verified_at: d }, '2026-11-27')).toContain('Data de verificação inválida.');
+    }
+    expect(isCalendarYmd('2024-02-29')).toBe(true);
+    expect(isCalendarYmd('2026-02-29')).toBe(false);
+  });
+  it('"hoje" usa UTC, como o servidor: 00:30 BST de 28/11 ainda é 27/11', () => {
+    expect(todayYmd(new Date('2026-06-27T23:30:00Z'))).toBe('2026-06-27');
+    expect(validateReviewForm({ ...base, verified_at: '2026-06-28' }, todayYmd(new Date('2026-06-27T23:30:00Z'))))
+      .toContain('A data de verificação não pode ser no futuro.');
+  });
+  it('idade da verificação espelha o servidor (180 dias para 60+ confirmado; 365 no máximo)', () => {
+    expect(validateReviewForm({ ...base, classification: 'confirmed_60plus', verified_at: '2026-05-31' }, '2026-11-27')).toEqual([]);
+    expect(validateReviewForm({ ...base, classification: 'confirmed_60plus', verified_at: '2026-05-30' }, '2026-11-27'))
+      .toContain('Para "60+ confirmado", a verificação tem de ter no máximo 180 dias.');
+    expect(validateReviewForm({ ...base, classification: 'unsuitable', verified_at: '2026-01-01' }, '2026-11-27')).toEqual([]);
+    expect(validateReviewForm({ ...base, classification: 'unsuitable', verified_at: '2025-11-01' }, '2026-11-27'))
+      .toContain('A data de verificação tem mais de 365 dias.');
+  });
+  it('limites de tamanho dos campos espelham o servidor (antes o servidor devolvia 400 inesperado)', () => {
+    expect(validateReviewForm({ ...base, notes: 'x' }, '2026-11-27')).toContain('O campo notas tem de ter entre 2 e 1000 caracteres.');
+    expect(validateReviewForm({ ...base, audience: 'a'.repeat(301) }, '2026-11-27')).toContain('O campo público-alvo tem de ter entre 2 e 300 caracteres.');
+    expect(validateReviewForm({ ...base, evidence_text: 'e'.repeat(2001) }, '2026-11-27')).toContain('A evidência tem de ter no máximo 2000 caracteres.');
+    expect(validateReviewForm({ ...base, notes: '  ', booking: '', additional_costs: 'x' }, '2026-11-27')).toEqual([]);
   });
 });
