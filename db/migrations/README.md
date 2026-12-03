@@ -13,9 +13,9 @@
     a 0027 só depois dos critérios de adopção — docs/runbooks/production-rollout.md)
 ```
 
-(0032: RESERVADA para fix/0032-prod-least-privilege, PR #49 — proposta só de produção, não aplicada;
- declarada em db/migrations/RESERVED para a guarda não acusar buraco nesta cadeia. No merge do #49,
- remover a linha de RESERVED: a guarda falha enquanto a reserva e a migração coexistirem.)
+(0032: privilégio mínimo em produção (PR #49) — proposta só de produção, NÃO aplicada em nenhum ambiente;
+ a aplicação exige autorização própria, backup ≤ 24 h e o runbook do PR #49. A reserva em
+ db/migrations/RESERVED foi removida no merge do #49.)
 (0033: revisões humanas de elegibilidade 60+ (Issue #62, PR #68). APLICADA SÓ NO STAGING pelo PO, a partir
  do SQL preparado a 2026-11-26 (commit de4b7ee) e o mais tardar a 2026-11-27 (primeira revisão gravada às
  11:47 UTC). NÃO aplicar em produção.

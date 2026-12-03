@@ -3,4 +3,3 @@
 # sequência. A guarda FALHA se a migração reservada passar a existir aqui
 # (no merge, remover a linha) ou se a reserva ficar acima da última migração.
 # Formato: NNNN  <branch / PR>  <estado>
-0032  fix/0032-prod-least-privilege (PR #49): proposta, só produção, NÃO aplicada em nenhum ambiente
