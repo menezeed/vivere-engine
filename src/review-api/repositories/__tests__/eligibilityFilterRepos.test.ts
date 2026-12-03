@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ActivityReviewRepository } from '../ActivityReviewRepository';
-import { EligibilityReviewRepository, REVIEWS_MAX_ROWS, REVIEWS_PAGE, tsMicros } from '../EligibilityReviewRepository';
+import { EligibilityReviewRepository, MAX_PAGE_REQUESTS, REVIEWS_MAX_ROWS, REVIEWS_PAGE, tsMicros } from '../EligibilityReviewRepository';
 
 type Call = unknown[];
 function fakeDb(result: { data: unknown[]; count: number | null }) {
@@ -71,26 +71,32 @@ describe('EligibilityReviewRepository.latestByProduct', () => {
  */
 describe('EligibilityReviewRepository: leitura completa paginada (sem corte silencioso)', () => {
   type R = { id: string; activity_staging_id: string; reviewed_at: string; classification: string };
-  /** BD falsa com paginação real: aplica in/eq, ordena por (reviewed_at, id) e corta por range e max-rows. */
-  function pagingDb(all: R[], maxRows = 1000) {
+  /**
+   * BD falsa com paginação real: aplica in/eq, ordena por (reviewed_at, id) e
+   * corta por range e max-rows. `beforeRange(n, all)` corre antes do n-ésimo
+   * pedido (0-based) e pode INSERIR linhas em `all` (escrita concorrente): cada
+   * pedido vê o estado da tabela nesse momento, como o PostgREST.
+   */
+  function pagingDb(all: R[], maxRows = 1000, beforeRange?: (n: number, all: R[]) => void) {
     const ranges: Array<[number, number]> = [];
     const db = {
       schema: () => db,
       from: () => {
-        let rows = [...all];
+        const preds: Array<(r: R) => boolean> = [];
         const q: Record<string, unknown> = {};
         q['select'] = () => q;
         q['eq'] = (c: string, v: string) => {
-          rows = rows.filter(r => (c === 'activity_staging_id' ? r.activity_staging_id === v : v === 'p'));
+          preds.push(r => (c === 'activity_staging_id' ? r.activity_staging_id === v : v === 'p'));
           return q;
         };
-        q['limit'] = (n: number) => Promise.resolve({ data: rows.slice(0, n), count: null, error: null });
-        q['in'] = (_c: string, ids: string[]) => { rows = rows.filter(r => ids.includes(r.activity_staging_id)); return q; };
+        q['in'] = (_c: string, ids: string[]) => { preds.push(r => ids.includes(r.activity_staging_id)); return q; };
         q['order'] = () => q;
         q['range'] = (from: number, to: number) => {
+          beforeRange?.(ranges.length, all);
           ranges.push([from, to]);
-          const sorted = rows.sort((a, b) => a.reviewed_at.localeCompare(b.reviewed_at) || a.id.localeCompare(b.id));
-          const page = sorted.slice(from, Math.min(to + 1, from + maxRows));
+          const rows = all.filter(r => preds.every(p => p(r)))
+            .sort((a, b) => a.reviewed_at.localeCompare(b.reviewed_at) || a.id.localeCompare(b.id));
+          const page = rows.slice(from, Math.min(to + 1, from + maxRows));
           return Promise.resolve({ data: page, count: rows.length, error: null });
         };
         return q;
@@ -147,25 +153,77 @@ describe('EligibilityReviewRepository: leitura completa paginada (sem corte sile
     id: `x${String(i).padStart(6, '0')}`, activity_staging_id: `a${i % 3 + 1}`,
     reviewed_at: new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString(), classification: 'unclear',
   }));
-  it('regressão: exactamente REVIEWS_MAX_ROWS revisões → lidas na íntegra, sem pedido extra', async () => {
+  it('regressão: exactamente REVIEWS_MAX_ROWS revisões → lidas na íntegra (aceite, não recusado)', async () => {
     const all = exactly(REVIEWS_MAX_ROWS);
     const { db, ranges } = pagingDb(all);
     const m = await new EligibilityReviewRepository(db).latestByProduct('p');
     const last = all[all.length - 1]!;
     expect(m.get(last.activity_staging_id)!.id).toBe(last.id);
     expect(m.size).toBe(3);
-    expect(ranges).toHaveLength(REVIEWS_MAX_ROWS / REVIEWS_PAGE);
-    expect(ranges[ranges.length - 1]).toEqual([REVIEWS_MAX_ROWS - REVIEWS_PAGE, REVIEWS_MAX_ROWS - 1]);
+    // 20 páginas cheias + 1 pedido que confirma o fim (página vazia), dentro de MAX_PAGE_REQUESTS.
+    expect(ranges).toHaveLength(REVIEWS_MAX_ROWS / REVIEWS_PAGE + 1);
+    expect(ranges.length).toBeLessThanOrEqual(MAX_PAGE_REQUESTS);
+    expect(ranges[ranges.length - 1]).toEqual([REVIEWS_MAX_ROWS, REVIEWS_MAX_ROWS + REVIEWS_PAGE - 1]);
   });
   it('REVIEWS_MAX_ROWS + 1 → recusa logo na 1.ª página (pela contagem), sem ler o resto', async () => {
     const { db, ranges } = pagingDb(exactly(REVIEWS_MAX_ROWS + 1));
     await expect(new EligibilityReviewRepository(db).latestByProduct('p')).rejects.toThrow(/mais de 20000/);
     expect(ranges).toEqual([[0, REVIEWS_PAGE - 1]]);
   });
-  it('total múltiplo da página (2000) → sem pedido extra vazio', async () => {
+  it('total múltiplo da página (2000) → termina na página vazia (parar pela contagem perdia linhas: ver escrita concorrente)', async () => {
     const { db, ranges } = pagingDb(exactly(2000));
     expect((await new EligibilityReviewRepository(db).latestByProduct('p')).size).toBe(3);
-    expect(ranges).toEqual([[0, 999], [1000, 1999]]);
+    expect(ranges).toEqual([[0, 999], [1000, 1999], [2000, 2999]]);
+  });
+
+  /**
+   * Revisão de 8f9473e (achado 1): reviewed_at = now() = início da transacção
+   * do INSERT, por isso uma revisão gravada DURANTE a leitura pode ordenar-se
+   * antes de linhas já lidas. As seguintes deslocam-se uma posição e a página
+   * seguinte relê uma linha. Parar quando "linhas lidas ≥ contagem" (com o
+   * duplicado contado) saltava a ÚLTIMA linha — a revisão mais recente.
+   */
+  describe('escrita concorrente durante a leitura (determinística)', () => {
+    // 2000 revisões; a última (r01999) é a única da actividade "alvo" e é confirmed_60plus.
+    const base = (): R[] => Array.from({ length: 2000 }, (_, i) => ({
+      id: `r${String(i).padStart(5, '0')}`, activity_staging_id: i === 1999 ? 'alvo' : 'outra',
+      reviewed_at: new Date(Date.UTC(2026, 10, 1) + i * 1000).toISOString(),
+      classification: i === 1999 ? 'confirmed_60plus' : 'unclear',
+    }));
+    // Antes do 2.º pedido: INSERT concorrente ordenado na zona já lida (posição ~500).
+    const insertBehindCursor = (n: number, all: R[]) => {
+      if (n === 1) all.push({ id: 'r-concorrente', activity_staging_id: 'outra', classification: 'unclear',
+        reviewed_at: new Date(Date.UTC(2026, 10, 1) + 500 * 1000 + 1).toISOString() });
+    };
+
+    it('regressão: a revisão mais recente (última linha) não se perde', async () => {
+      const { db } = pagingDb(base(), 1000, insertBehindCursor);
+      const m = await new EligibilityReviewRepository(db).latestByProduct('p');
+      expect(m.get('alvo')?.id).toBe('r01999'); // em 8f9473e: undefined (perdida)
+    });
+    it('badge e filtro continuam iguais com a escrita concorrente', async () => {
+      const byIds = await new EligibilityReviewRepository(pagingDb(base(), 1000, insertBehindCursor).db).latestByActivityIds(['alvo', 'outra']);
+      const byProduct = await new EligibilityReviewRepository(pagingDb(base(), 1000, insertBehindCursor).db).latestByProduct('p');
+      expect(byIds.get('alvo')?.id).toBe('r01999');
+      expect(byProduct.get('alvo')?.id).toBe(byIds.get('alvo')?.id);
+    });
+    it('histórico: sem linha duplicada e sem perder nenhuma pré-existente', async () => {
+      const hist = await new EligibilityReviewRepository(pagingDb(base(), 1000, insertBehindCursor).db).listByActivity('outra');
+      const ids = hist.map(r => r.id);
+      expect(new Set(ids).size).toBe(ids.length); // em 8f9473e: 1 duplicado
+      for (let i = 0; i < 1999; i++) expect(ids).toContain(`r${String(i).padStart(5, '0')}`);
+    });
+    it('escrita contínua que nunca deixa a leitura terminar → erro explícito ao fim de MAX_PAGE_REQUESTS', async () => {
+      // Cada pedido acrescenta 1000 linhas novas: a página nunca vem curta.
+      let k = 0;
+      const flood = (_n: number, all: R[]) => {
+        for (let i = 0; i < REVIEWS_PAGE; i++) all.push({ id: `f${String(k++).padStart(7, '0')}`, activity_staging_id: 'outra',
+          classification: 'unclear', reviewed_at: new Date(Date.UTC(2026, 11, 1) + k * 1000).toISOString() });
+      };
+      const { db, ranges } = pagingDb([], 1000, flood);
+      await expect(new EligibilityReviewRepository(db).latestByProduct('p')).rejects.toThrow(/não estabilizou/);
+      expect(ranges).toHaveLength(MAX_PAGE_REQUESTS);
+    });
   });
   it('acima do tecto de segurança → recusa explícita', async () => {
     const huge: R[] = Array.from({ length: REVIEWS_MAX_ROWS + 1 }, (_, i) => ({

@@ -31,6 +31,8 @@ export interface IEligibilityReviewRepository {
 export const REVIEWS_PAGE = 1000;
 /** Tecto de segurança: acima disto a leitura é recusada (falha explícita), nunca cortada. */
 export const REVIEWS_MAX_ROWS = 20_000;
+/** Pedidos para ler REVIEWS_MAX_ROWS (+1 para a página curta final, +1 de folga para escrita concorrente). */
+export const MAX_PAGE_REQUESTS = Math.ceil(REVIEWS_MAX_ROWS / REVIEWS_PAGE) + 2;
 
 /** A revisão mais recente: maior reviewed_at; empate → maior id (a mesma ordem do histórico). */
 /** timestamptz → microssegundos (o Postgres guarda µs; Date.parse só tem ms). */
@@ -61,44 +63,52 @@ export class EligibilityReviewRepository implements IEligibilityReviewRepository
   private table() { return this.db.schema('staging').from('activity_eligibility_reviews'); }
 
   /**
-   * Leitura COMPLETA, paginada por REVIEWS_PAGE (ordem ascendente estável:
-   * inserções concorrentes vão para o fim e não deslocam páginas já lidas).
-   * A contagem exacta da 1.ª página é o instantâneo a ler:
-   * - contagem > REVIEWS_MAX_ROWS → recusa logo (sem ler o resto);
-   * - pára ao atingir a contagem ou numa página curta (sem pedido extra);
-   * - total lido abaixo da contagem (ex.: max-rows < REVIEWS_PAGE) → erro.
-   * Exactamente REVIEWS_MAX_ROWS é aceite (antes era recusado: erro de um).
-   * Revisões gravadas durante a leitura (mais recentes) podem ficar de fora,
-   * como numa leitura feita um instante antes; nunca se perde uma anterior.
-   * Antes: .limit(1000) cortava em silêncio e o badge divergia do filtro.
+   * Leitura COMPLETA, paginada por REVIEWS_PAGE (offset, ordem (reviewed_at, id)).
+   *
+   * Escrita concorrente: a tabela é append-only (sem UPDATE/DELETE), mas o
+   * reviewed_at por omissão é now() = INÍCIO da transacção do INSERT, por isso
+   * uma revisão gravada durante a leitura pode ordenar-se ANTES de linhas já
+   * lidas. Isso desloca as seguintes uma posição: a página seguinte relê uma
+   * linha (duplicado), mas nenhuma linha pré-existente é saltada (as posições
+   * só aumentam). Por isso:
+   * - desduplica por id (o duplicado não conta nem aparece no histórico);
+   * - pára só numa página curta (parar ao atingir a contagem perdia a última
+   *   linha quando havia um duplicado — achado da revisão de 8f9473e);
+   * - a contagem da 1.ª página: > REVIEWS_MAX_ROWS → recusa logo; linhas
+   *   únicas abaixo dela (ex.: max-rows < REVIEWS_PAGE) → erro explícito;
+   * - no máximo MAX_PAGE_REQUESTS pedidos (escrita contínua ou servidor que
+   *   ignora o range) → erro explícito, nunca resultado parcial.
+   * Revisões gravadas durante a leitura podem ou não entrar; as anteriores
+   * ao início da leitura entram sempre. Exactamente REVIEWS_MAX_ROWS é aceite.
    */
   private async readAll(
     label: string,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     filter: (q: any) => any,
   ): Promise<EligibilityReviewRow[]> {
-    const rows: EligibilityReviewRow[] = [];
-    let expected: number | null = null;
-    for (let from = 0; ; from += REVIEWS_PAGE) {
+    const byId = new Map<string, EligibilityReviewRow>();
+    let expected = 0;
+    for (let req = 0, from = 0; ; req++, from += REVIEWS_PAGE) {
+      if (req >= MAX_PAGE_REQUESTS) {
+        throw new Error(`EligibilityReviewRepository.${label}: leitura não estabilizou em ${MAX_PAGE_REQUESTS} pedidos; recusada`);
+      }
       const { data, error, count } = await filter(this.table().select(COLUMNS, { count: 'exact' }))
         .order('reviewed_at', { ascending: true }).order('id', { ascending: true })
         .range(from, from + REVIEWS_PAGE - 1);
       if (error) throw new Error(`EligibilityReviewRepository.${label}: ${error.message}`);
-      if (from === 0) {
+      if (req === 0) {
         if (typeof count !== 'number') throw new Error(`EligibilityReviewRepository.${label}: leitura incompleta (contagem indisponível)`);
         if (count > REVIEWS_MAX_ROWS) throw new Error(`EligibilityReviewRepository.${label}: mais de ${REVIEWS_MAX_ROWS} revisões (${count}); leitura recusada`);
         expected = count;
       }
       const page = (data ?? []) as unknown as EligibilityReviewRow[];
-      rows.push(...page);
-      if (page.length < REVIEWS_PAGE || rows.length >= expected!) break;
-      // Defesa contra um ciclo sem fim (ex.: servidor que ignora o range).
-      if (rows.length >= REVIEWS_MAX_ROWS) break;
+      for (const r of page) byId.set(r.id, r);
+      if (page.length < REVIEWS_PAGE) break;
     }
-    if (expected === null || rows.length < expected) {
-      throw new Error(`EligibilityReviewRepository.${label}: leitura incompleta (${rows.length} de ${expected ?? '?'})`);
+    if (byId.size < expected) {
+      throw new Error(`EligibilityReviewRepository.${label}: leitura incompleta (${byId.size} de ${expected})`);
     }
-    return rows;
+    return [...byId.values()];
   }
 
   /**
