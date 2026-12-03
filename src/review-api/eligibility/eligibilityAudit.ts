@@ -91,6 +91,10 @@ export interface EligibilitySummary {
   approval_allowed: boolean;
   /** Há pontos encaminhados para revisão humana (record.human_review_notes). */
   needs_human_review: boolean;
+  /** Origem da classificação efectiva (revisão humana 0033 > dataset auditado). */
+  review_source?: 'human_review' | 'audit_dataset' | 'none';
+  /** Última revisão humana (mesmo que obsoleta/expirada: ver state). */
+  human_review?: import('./humanReview').HumanReviewSummary | null;
 }
 
 /** Bloco completo devolvido em GET /api/activities/:id. */
@@ -167,7 +171,8 @@ export function parseEligibilityDataset(raw: unknown): EligibilityDataset {
   const items = (d['items'] as Record<string, unknown>[]).map((it, i) => {
     const w = `items[${i}]`;
     const source_item_id = str(it['source_item_id'], `${w}.source_item_id`)!;
-    if (!/^(group|event):\d+$/.test(source_item_id)) throw new Error(`${w}.source_item_id com formato inválido`);
+    // u3a: "group:270"; ICS (FiSH): "series:<slug>:<dia>:<hhmm>". Sem espaços nem maiúsculas.
+    if (!/^[a-z][a-z0-9_-]*:[a-z0-9:._-]+$/.test(source_item_id)) throw new Error(`${w}.source_item_id com formato inválido`);
     if (seen.has(source_item_id)) throw new Error(`${w}: source_item_id duplicado ${source_item_id}`);
     seen.add(source_item_id);
     const source_url = str(it['source_url'], `${w}.source_url`)!;
@@ -335,5 +340,23 @@ export function loadEligibilityIndex(files: readonly string[] = DATASET_FILES): 
  * NÃO depende da flag: continua activa com a flag desligada.
  */
 export function isEligibilityExposed(env: Record<string, string | undefined>): boolean {
-  return (env['REVIEW_API_ELIGIBILITY_AUDIT'] ?? 'on').toLowerCase() !== 'off';
+  return parseOnOffFlag(env, 'REVIEW_API_ELIGIBILITY_AUDIT', true);
+}
+
+const FLAG_ON = new Set(['on', 'true', '1', 'yes']);
+const FLAG_OFF = new Set(['off', 'false', '0', 'no']);
+
+/**
+ * Flag on/off lida no arranque (verificação prévia da configuração).
+ * Antes: REVIEW_API_ELIGIBILITY_AUDIT=false deixava os blocos LIGADOS (só
+ * 'off' desligava) e REVIEW_API_ELIGIBILITY_REVIEWS=true ficava desligada em
+ * silêncio. Agora aceita on/off, true/false, 1/0, yes/no (sem distinguir
+ * maiúsculas; vazio = omissão); qualquer outro valor impede o arranque.
+ */
+export function parseOnOffFlag(env: Record<string, string | undefined>, key: string, fallback: boolean): boolean {
+  const raw = env[key]?.trim().toLowerCase();
+  if (raw === undefined || raw === '') return fallback;
+  if (FLAG_ON.has(raw)) return true;
+  if (FLAG_OFF.has(raw)) return false;
+  throw new Error(`${key} inválida: use on ou off (recebido um valor não reconhecido)`);
 }

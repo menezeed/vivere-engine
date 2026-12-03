@@ -32,6 +32,10 @@ function make(current: ActivityStagingRow, expose = true) {
     getById: vi.fn(async () => current),
     updateStatus: vi.fn(async () => undefined),
     markPromoted: vi.fn(async () => undefined),
+    keysForProduct: vi.fn(async () => [SEATED, ARCH].map((a, i) => ({
+      id: `act-${i}`, product_key: a.product_key, source_key: a.source_key ?? null,
+      source_item_id: a.source_item_id ?? null, external_url: a.external_url ?? null,
+    }))),
   };
   const svc = new ReviewService({} as VenueReviewRepository, repo as unknown as ActivityReviewRepository, { index, expose });
   return { svc, repo };
@@ -42,17 +46,16 @@ describe('listActivities', () => {
     const { svc } = make(SEATED);
     const res = await svc.listActivities({ product_key: UK });
     expect(res.items.map(i => i.eligibility)).toEqual([
-      { status: 'matched', classification: 'confirmed_60plus', confidence: 'high', availability: 'waiting_list', approval_allowed: true, needs_human_review: true },
-      { status: 'matched', classification: 'likely_suitable', confidence: 'medium', availability: 'waiting_list', approval_allowed: false, needs_human_review: false },
+      { status: 'matched', classification: 'confirmed_60plus', confidence: 'high', availability: 'waiting_list', approval_allowed: true, needs_human_review: true, review_source: 'audit_dataset', human_review: null },
+      { status: 'matched', classification: 'likely_suitable', confidence: 'medium', availability: 'waiting_list', approval_allowed: false, needs_human_review: false, review_source: 'audit_dataset', human_review: null },
     ]);
   });
 
-  it('filtro → o repositório recebe os source_item_ids (paginação no servidor)', async () => {
+  it('filtro → o repositório recebe os ids das actividades com essa classe efectiva (paginação no servidor)', async () => {
     const { svc, repo } = make(SEATED);
     await svc.listActivities({ product_key: UK, page: 2, pageSize: 20, eligibility: ['confirmed_60plus'] });
-    expect(repo.list).toHaveBeenCalledWith(expect.objectContaining({
-      page: 2, pageSize: 20, source_item_ids: { mode: 'in', source_key: 'u3a_richmond', ids: ['group:270'], urls: [expect.stringMatching(/^https:\/\//)] },
-    }));
+    expect(repo.keysForProduct).toHaveBeenCalledWith(UK);
+    expect(repo.list).toHaveBeenCalledWith(expect.objectContaining({ page: 2, pageSize: 20, activity_ids: ['act-0'] }));
   });
 
   it('filtro num produto sem auditoria → 400', async () => {

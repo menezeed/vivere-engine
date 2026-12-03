@@ -25,6 +25,25 @@ export function sha256Lf(text) {
   return createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 }
 
+/**
+ * db/migrations/RESERVED (opcional): `NNNN  <branch/PR e estado>` por linha;
+ * `#` comenta. Número repetido ou linha inválida → problema.
+ */
+function readReserved(dir, problems) {
+  const out = new Map();
+  const p = join(dir, 'RESERVED');
+  if (!existsSync(p)) return out;
+  for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    const m = t.match(/^(\d{4})\s+(\S.*)$/);
+    if (!m) { problems.push(`RESERVED: linha inválida: ${t}`); continue; }
+    if (out.has(m[1])) { problems.push(`RESERVED: número repetido ${m[1]}`); continue; }
+    out.set(m[1], m[2].trim());
+  }
+  return out;
+}
+
 export function checkMigrations(dir) {
   const problems = [];
   const files = readdirSync(dir).filter((f) => f.endsWith('.sql'));
@@ -38,7 +57,17 @@ export function checkMigrations(dir) {
     if (migs.has(m[1])) problems.push(`número repetido ${m[1]}: ${migs.get(m[1])} e ${f}`);
     else migs.set(m[1], `${m[1]}_${m[2]}`);
   }
-  const nums = [...migs.keys()].map(Number).sort((a, b) => a - b);
+  // 5. Números RESERVADOS noutro branch (db/migrations/RESERVED): contam como
+  //    ocupados na sequência enquanto a migração não existir nesta cadeia.
+  //    Reserva com a migração já presente → erro (remover a reserva no merge);
+  //    reserva acima da última migração → erro (não preenche nenhum buraco).
+  const reserved = readReserved(dir, problems);
+  const maxPresent = Math.max(-1, ...[...migs.keys()].map(Number));
+  for (const [num, note] of reserved) {
+    if (migs.has(num)) problems.push(`reserva obsoleta ${num} (${note}): a migração ${migs.get(num)}.sql já existe; remover de RESERVED`);
+    else if (Number(num) > maxPresent) problems.push(`reserva ${num} (${note}) acima da última migração: não preenche nenhum buraco; remover de RESERVED`);
+  }
+  const nums = [...new Set([...migs.keys(), ...reserved.keys()])].map(Number).sort((a, b) => a - b);
   nums.forEach((n, i) => { if (n !== i) problems.push(`sequência com buraco: esperado ${String(i).padStart(4, '0')}, encontrado ${String(n).padStart(4, '0')}`); });
   for (const base of migs.values()) if (!rbs.has(base)) problems.push(`sem rollback: ${base}.sql`);
   const bases = new Set(migs.values());
