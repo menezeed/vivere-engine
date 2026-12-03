@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ActivityReviewRepository } from '../ActivityReviewRepository';
-import { EligibilityReviewRepository, REVIEWS_MAX_ROWS, tsMicros } from '../EligibilityReviewRepository';
+import { EligibilityReviewRepository, REVIEWS_MAX_ROWS, REVIEWS_PAGE, tsMicros } from '../EligibilityReviewRepository';
 
 type Call = unknown[];
 function fakeDb(result: { data: unknown[]; count: number | null }) {
@@ -139,6 +139,33 @@ describe('EligibilityReviewRepository: leitura completa paginada (sem corte sile
     const { db } = pagingDb(many, 500);
     await expect(new EligibilityReviewRepository(db).latestByActivityIds(ALL)).rejects.toThrow(/incompleta/);
     await expect(new EligibilityReviewRepository(db).latestByProduct('p')).rejects.toThrow(/incompleta/);
+  });
+  // Revisão independente (ronda 3): com EXACTAMENTE REVIEWS_MAX_ROWS linhas a
+  // última página vinha cheia, o ciclo pedia mais uma e recusava ("mais de
+  // 20000") um volume que está dentro do limite.
+  const exactly = (n: number): R[] => Array.from({ length: n }, (_, i) => ({
+    id: `x${String(i).padStart(6, '0')}`, activity_staging_id: `a${i % 3 + 1}`,
+    reviewed_at: new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString(), classification: 'unclear',
+  }));
+  it('regressão: exactamente REVIEWS_MAX_ROWS revisões → lidas na íntegra, sem pedido extra', async () => {
+    const all = exactly(REVIEWS_MAX_ROWS);
+    const { db, ranges } = pagingDb(all);
+    const m = await new EligibilityReviewRepository(db).latestByProduct('p');
+    const last = all[all.length - 1]!;
+    expect(m.get(last.activity_staging_id)!.id).toBe(last.id);
+    expect(m.size).toBe(3);
+    expect(ranges).toHaveLength(REVIEWS_MAX_ROWS / REVIEWS_PAGE);
+    expect(ranges[ranges.length - 1]).toEqual([REVIEWS_MAX_ROWS - REVIEWS_PAGE, REVIEWS_MAX_ROWS - 1]);
+  });
+  it('REVIEWS_MAX_ROWS + 1 → recusa logo na 1.ª página (pela contagem), sem ler o resto', async () => {
+    const { db, ranges } = pagingDb(exactly(REVIEWS_MAX_ROWS + 1));
+    await expect(new EligibilityReviewRepository(db).latestByProduct('p')).rejects.toThrow(/mais de 20000/);
+    expect(ranges).toEqual([[0, REVIEWS_PAGE - 1]]);
+  });
+  it('total múltiplo da página (2000) → sem pedido extra vazio', async () => {
+    const { db, ranges } = pagingDb(exactly(2000));
+    expect((await new EligibilityReviewRepository(db).latestByProduct('p')).size).toBe(3);
+    expect(ranges).toEqual([[0, 999], [1000, 1999]]);
   });
   it('acima do tecto de segurança → recusa explícita', async () => {
     const huge: R[] = Array.from({ length: REVIEWS_MAX_ROWS + 1 }, (_, i) => ({

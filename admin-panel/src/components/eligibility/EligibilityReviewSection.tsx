@@ -20,7 +20,7 @@ import type { ActivityStagingItem } from '@/types/activity';
 import type { EligibilityReviewInput, EligibilityClass, EligibilityConfidence, EligibilityAvailability } from '@/types/eligibility';
 import {
   CLASS_LABEL, CONFIDENCE_LABEL, AVAILABILITY_LABEL, REVIEW_SOURCE_LABEL, REVIEW_STATE_LABEL,
-  reviewFormDefaults, validateReviewForm,
+  reviewFormDefaults, validateReviewForm, reviewPreflight, reviewControls,
 } from './eligibilityView';
 
 const TONE = { green: 'green', teal: 'blue', amber: 'yellow', red: 'red', gray: 'gray' } as const;
@@ -49,7 +49,12 @@ export function EligibilityReviewSection({ activity }: { activity: ActivityStagi
     enabled: !!activity.eligibility,
     retry: false,
   });
-  const unavailable = history.error instanceof ApiError && history.error.status === 400;
+  const preflight = reviewPreflight({
+    isSuccess: history.isSuccess, isError: history.isError,
+    httpStatus: history.error instanceof ApiError ? history.error.status : null,
+  });
+  const unavailable = preflight === 'unavailable';
+  const { showButton, showForm } = reviewControls(preflight, open);
 
   const submit = useMutation({
     mutationFn: (input: EligibilityReviewInput) => ActivityService.submitEligibilityReview(activity.id, input),
@@ -74,6 +79,7 @@ export function EligibilityReviewSection({ activity }: { activity: ActivityStagi
 
   function onSubmit(ev: React.FormEvent) {
     ev.preventDefault();
+    if (preflight !== 'available') return; // falha fechada: nunca submeter sem a verificação prévia
     const local = validateReviewForm(form);
     setIssues(local);
     if (local.length === 0) submit.mutate({ ...form, evidence_text: form.evidence_text.trim(), evidence_url: form.evidence_url.trim() });
@@ -88,7 +94,7 @@ export function EligibilityReviewSection({ activity }: { activity: ActivityStagi
           {e.human_review && e.human_review.state !== 'valid' && (
             <span className="inline-flex items-center gap-1 text-amber-700"><AlertTriangle size={14} /> {REVIEW_STATE_LABEL[e.human_review.state]}</span>
           )}
-          {!open && !unavailable && (
+          {showButton && (
             <button type="button" onClick={() => { setForm(reviewFormDefaults(activity)); setIssues([]); setOpen(true); }}
               className="ml-auto inline-flex items-center gap-1.5 rounded bg-vivere-teal px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
               data-testid="review-eligibility-button">
@@ -101,7 +107,11 @@ export function EligibilityReviewSection({ activity }: { activity: ActivityStagi
           <p className="text-sm text-gray-500">Revisão humana indisponível neste ambiente (a Review API não tem a opção ligada ou a migração 0033 não está aplicada).</p>
         )}
 
-        {open && (
+        {preflight === 'error' && (
+          <p className="text-sm text-gray-500">Não foi possível confirmar se a revisão humana está disponível. Recarregue a página para tentar de novo.</p>
+        )}
+
+        {showForm && (
           <form onSubmit={onSubmit} className="space-y-4 rounded border border-gray-200 bg-gray-50 p-4">
             <p className="text-xs text-gray-500">Registar uma classificação não aprova a actividade. A API só permite "Aprovar" com uma revisão válida "60+ confirmado" (verificada há no máximo 180 dias).</p>
             <div className="grid grid-cols-2 gap-4">

@@ -63,8 +63,13 @@ export class EligibilityReviewRepository implements IEligibilityReviewRepository
   /**
    * Leitura COMPLETA, paginada por REVIEWS_PAGE (ordem ascendente estável:
    * inserções concorrentes vão para o fim e não deslocam páginas já lidas).
-   * Termina numa página curta; se o total lido ficar abaixo da contagem exacta
-   * (ex.: max-rows < REVIEWS_PAGE) ou passar REVIEWS_MAX_ROWS → erro explícito.
+   * A contagem exacta da 1.ª página é o instantâneo a ler:
+   * - contagem > REVIEWS_MAX_ROWS → recusa logo (sem ler o resto);
+   * - pára ao atingir a contagem ou numa página curta (sem pedido extra);
+   * - total lido abaixo da contagem (ex.: max-rows < REVIEWS_PAGE) → erro.
+   * Exactamente REVIEWS_MAX_ROWS é aceite (antes era recusado: erro de um).
+   * Revisões gravadas durante a leitura (mais recentes) podem ficar de fora,
+   * como numa leitura feita um instante antes; nunca se perde uma anterior.
    * Antes: .limit(1000) cortava em silêncio e o badge divergia do filtro.
    */
   private async readAll(
@@ -75,15 +80,20 @@ export class EligibilityReviewRepository implements IEligibilityReviewRepository
     const rows: EligibilityReviewRow[] = [];
     let expected: number | null = null;
     for (let from = 0; ; from += REVIEWS_PAGE) {
-      if (from >= REVIEWS_MAX_ROWS) throw new Error(`EligibilityReviewRepository.${label}: mais de ${REVIEWS_MAX_ROWS} revisões; leitura recusada`);
       const { data, error, count } = await filter(this.table().select(COLUMNS, { count: 'exact' }))
         .order('reviewed_at', { ascending: true }).order('id', { ascending: true })
         .range(from, from + REVIEWS_PAGE - 1);
       if (error) throw new Error(`EligibilityReviewRepository.${label}: ${error.message}`);
-      if (expected === null) expected = typeof count === 'number' ? count : null;
+      if (from === 0) {
+        if (typeof count !== 'number') throw new Error(`EligibilityReviewRepository.${label}: leitura incompleta (contagem indisponível)`);
+        if (count > REVIEWS_MAX_ROWS) throw new Error(`EligibilityReviewRepository.${label}: mais de ${REVIEWS_MAX_ROWS} revisões (${count}); leitura recusada`);
+        expected = count;
+      }
       const page = (data ?? []) as unknown as EligibilityReviewRow[];
       rows.push(...page);
-      if (page.length < REVIEWS_PAGE) break;
+      if (page.length < REVIEWS_PAGE || rows.length >= expected!) break;
+      // Defesa contra um ciclo sem fim (ex.: servidor que ignora o range).
+      if (rows.length >= REVIEWS_MAX_ROWS) break;
     }
     if (expected === null || rows.length < expected) {
       throw new Error(`EligibilityReviewRepository.${label}: leitura incompleta (${rows.length} de ${expected ?? '?'})`);

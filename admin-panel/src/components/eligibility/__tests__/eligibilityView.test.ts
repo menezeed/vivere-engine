@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import {
   eligibilityBadge, additionalCostsText, availabilityText, membershipText, textOrNotConfirmed,
   membershipFeeLines, visibleReviewActions, parseFilterParam, NOT_CONFIRMED,
-  reviewFormDefaults, validateReviewForm, todayYmd, isCalendarYmd,
+  reviewFormDefaults, validateReviewForm, todayYmd, isCalendarYmd, reviewPreflight, reviewControls,
 } from '../eligibilityView';
 import type { EligibilitySummary } from '../../../types/eligibility';
 
@@ -139,5 +139,30 @@ describe('formulário de revisão: regressões da revisão independente', () => 
     expect(validateReviewForm({ ...base, audience: 'a'.repeat(301) }, '2026-11-27')).toContain('O campo público-alvo tem de ter entre 2 e 300 caracteres.');
     expect(validateReviewForm({ ...base, evidence_text: 'e'.repeat(2001) }, '2026-11-27')).toContain('A evidência tem de ter no máximo 2000 caracteres.');
     expect(validateReviewForm({ ...base, notes: '  ', booking: '', additional_costs: 'x' }, '2026-11-27')).toEqual([]);
+  });
+});
+
+describe('verificação prévia da revisão humana (flag REVIEW_API_ELIGIBILITY_REVIEWS desligada → 400)', () => {
+  // Regra anterior (inline no componente): botão = !open && !unavailable; formulário = open.
+  const legacy = (unavailable: boolean, open: boolean) => ({ showButton: !open && !unavailable, showForm: open });
+
+  it('reprodução: com a flag desligada, a regra anterior mostrava o botão durante a verificação e mantinha o formulário aberto após o 400', () => {
+    expect(legacy(false, false).showButton).toBe(true); // a verificar: botão visível
+    expect(legacy(true, true).showForm).toBe(true);     // 400 recebido com o formulário já aberto: continuava visível
+  });
+  it('estados da verificação', () => {
+    expect(reviewPreflight({ isSuccess: false, isError: false })).toBe('checking');
+    expect(reviewPreflight({ isSuccess: true, isError: false })).toBe('available');
+    expect(reviewPreflight({ isSuccess: false, isError: true, httpStatus: 400 })).toBe('unavailable');
+    expect(reviewPreflight({ isSuccess: false, isError: true, httpStatus: 500 })).toBe('error');
+    expect(reviewPreflight({ isSuccess: false, isError: true, httpStatus: null })).toBe('error');
+  });
+  it('falha fechada: botão e formulário só com a verificação concluída com sucesso', () => {
+    for (const p of ['checking', 'unavailable', 'error'] as const) {
+      expect(reviewControls(p, false)).toEqual({ showButton: false, showForm: false });
+      expect(reviewControls(p, true)).toEqual({ showButton: false, showForm: false }); // formulário aberto fecha-se
+    }
+    expect(reviewControls('available', false)).toEqual({ showButton: true, showForm: false });
+    expect(reviewControls('available', true)).toEqual({ showButton: false, showForm: true });
   });
 });

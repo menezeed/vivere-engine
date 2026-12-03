@@ -138,6 +138,27 @@ export const MAX_REVIEW_AGE_DAYS = 180;
 export const MAX_VERIFIED_AGE_DAYS_ON_SUBMIT = 365;
 
 /**
+ * Verificação prévia (GET do histórico) que diz se a revisão humana está
+ * disponível. Com REVIEW_API_ELIGIBILITY_REVIEWS desligada a Review API
+ * responde 400. Falha fechada: só 'available' (histórico lido) deixa abrir
+ * ou manter aberto o formulário. Antes o botão aparecia enquanto a
+ * verificação corria ou depois de um erro ≠ 400, e um formulário aberto
+ * nesse intervalo continuava aberto (e submetível) depois do 400.
+ */
+export type ReviewPreflight = 'checking' | 'available' | 'unavailable' | 'error';
+
+export function reviewPreflight(q: { isSuccess: boolean; isError: boolean; httpStatus?: number | null }): ReviewPreflight {
+  if (q.isSuccess) return 'available';
+  if (q.isError) return q.httpStatus === 400 ? 'unavailable' : 'error';
+  return 'checking';
+}
+
+export function reviewControls(preflight: ReviewPreflight, open: boolean): { showButton: boolean; showForm: boolean } {
+  const available = preflight === 'available';
+  return { showButton: available && !open, showForm: available && open };
+}
+
+/**
  * Valores iniciais do formulário: a proposta automática do colector
  * (raw_payload.eligibility_proposal) e o URL oficial da actividade. O revisor
  * confirma ou corrige; nada é gravado sem submeter.
