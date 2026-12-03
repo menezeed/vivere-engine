@@ -9,6 +9,8 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SectionCard } from '@/components/ui/Cards';
 import { Badge, Skeleton } from '@/components/ui/index';
 import { useReviewMutation } from '@/hooks/useReviewMutation';
+import { EligibilityPanel, EligibilityBadge, AudienceRestrictionBadge } from '@/components/eligibility/EligibilityPanel';
+import { EligibilityReviewSection } from '@/components/eligibility/EligibilityReviewSection';
 import type { ReviewAction } from '@/types/review';
 
 export function ActivityDetailPage() {
@@ -62,12 +64,16 @@ export function ActivityDetailPage() {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-vivere-dark">{activity.title ?? 'Actividade sem título'}</h1>
+            {activity.audience_restriction && (
+              <div className="mt-2"><AudienceRestrictionBadge restriction={activity.audience_restriction} /></div>
+            )}
             {activity.description && (
               <p className="text-sm text-gray-500 mt-2 leading-relaxed">{activity.description}</p>
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <StatusBadge status={activity.proposal_status} />
+            <EligibilityBadge eligibility={activity.eligibility} />
             {activity.source_key && <SourceBadge sourceKey={activity.source_key} />}
           </div>
         </div>
@@ -79,8 +85,15 @@ export function ActivityDetailPage() {
           status={activity.proposal_status}
           onAction={(action: ReviewAction) => review.mutate(activity.id, action)}
           isLoading={review.isPending}
+          eligibility={activity.eligibility}
         />
       </SectionCard>
+
+      {/* Issue #62: elegibilidade 60+ (só leitura; não é aprovação) */}
+      <EligibilityPanel activity={activity} />
+
+      {/* Issue #62: revisão humana fundamentada, com trilha de auditoria */}
+      <EligibilityReviewSection activity={activity} />
 
       <div className="grid grid-cols-2 gap-6">
         {/* Venue Mention */}
