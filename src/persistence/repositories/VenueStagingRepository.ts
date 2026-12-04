@@ -3,6 +3,7 @@ import type { PersistedRawVenueItem } from '../types/persistenceTypes';
 import type { FilteredVenueItem } from '../../pipeline/stages/00-filter-venue/index';
 import type { GeographicMetadata } from '../../pipeline/stages/01-geographic-gate/types';
 import { logger } from '../../lib/logger';
+import { stagedVenueCountsBySourceItem } from '../stagingState';
 
 /**
  * Persiste o resultado do Venue Filtering Engine em staging.venues_staging.
@@ -33,6 +34,11 @@ export class VenueStagingRepository {
   private static readonly BATCH_SIZE = 50;
 
   constructor(private readonly db: SupabaseClient) {}
+
+  /** Ver IVenueStagingRepository.stagedCountsBySourceItem. */
+  stagedCountsBySourceItem(sourceKey: string, productKey: string, sourceItemIds: readonly string[]): Promise<Map<string, number>> {
+    return stagedVenueCountsBySourceItem(this.db, sourceKey, productKey, sourceItemIds);
+  }
 
   async insertBatch(
     filteredItems: (FilteredVenueItem<string, string> & { geographic?: GeographicMetadata })[],

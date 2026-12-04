@@ -21,6 +21,17 @@ describe('parseWeeklyArgs', () => {
     expect(() => parseWeeklyArgs(argv('--out=x', '--apply', '--confirm=staging', '--staging-snapshot=s.csv'))).toThrow(/só em simulação/);
     expect(() => parseWeeklyArgs(argv('--out=x', '--publish'))).toThrow(/opção desconhecida/);
   });
+
+  it('preflight: só com --confirm=staging, nunca com --apply nem com instantâneo; expectativas inteiras', () => {
+    expect(parseWeeklyArgs(argv('--out=x', '--preflight', '--confirm=staging', '--expect-new=0', '--expect-pending=148')))
+      .toMatchObject({ preflight: true, apply: false, expect: { newRows: 0, pendingAfter: 148 } });
+    expect(parseWeeklyArgs(argv('--out=x', '--apply', '--confirm=staging', '--expect-new-venues=0')).expectNewVenues).toBe(0);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--preflight'))).toThrow(/--preflight exige --confirm=staging/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--preflight', '--apply', '--confirm=staging'))).toThrow(/não combina com --apply/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--preflight', '--confirm=staging', '--staging-snapshot=s.csv'))).toThrow(/só em simulação/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--expect-new=-1'))).toThrow(/inteiro/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--expect-pending=abc'))).toThrow(/inteiro/);
+  });
 });
 
 describe('stepArgs', () => {
@@ -43,5 +54,32 @@ describe('stepArgs', () => {
     expect(a.curadoria).toEqual(expect.arrayContaining(['--apply', '--confirm=staging']));
     expect([...a.u3a, ...a.fish, ...a.curadoria].some((x) => x.startsWith('--staging-snapshot'))).toBe(false);
     expect([...a.u3a, ...a.fish, ...a.curadoria].some((x) => /publish|approve|promote/i.test(x))).toBe(false);
+  });
+});
+
+describe('preflight/escrita: o envGuard recusa antes de qualquer ligação', () => {
+  it('sem VIVERE_ENV, ou com o URL da produção, recusa (nenhum pedido de rede)', async () => {
+    const { vi } = await import('vitest');
+    const { mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { main } = await import('../run-richmond-weekly');
+    const { _resetSupabaseClient } = await import('../../src/persistence/client/supabase');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const out = mkdtempSync(join(tmpdir(), 'richmond-preflight-'));
+    try {
+      _resetSupabaseClient();
+      vi.stubEnv('VIVERE_ENV', '');
+      await expect(main(argv(`--out=${out}`, '--preflight', '--confirm=staging'))).rejects.toThrow(/VIVERE_ENV/);
+      _resetSupabaseClient();
+      vi.stubEnv('VIVERE_ENV', 'staging');
+      vi.stubEnv('SUPABASE_URL', 'https://ccpqngyupukdefaqvzgl.supabase.co');
+      await expect(main(argv(`--out=${out}`, '--apply', '--confirm=staging'))).rejects.toThrow(/produção/i);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      fetchSpy.mockRestore();
+      _resetSupabaseClient();
+    }
   });
 });
