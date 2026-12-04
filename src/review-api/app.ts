@@ -18,6 +18,8 @@ import { venueRoutes } from './routes/venues.js';
 import { activityRoutes } from './routes/activities.js';
 import { ingestionRunRoutes, statsRoutes } from './routes/ingestion-runs.js';
 import { entityResolutionRoutes } from './routes/entity-resolution.js';
+import { catalogRoutes } from './routes/catalog.js';
+import type { CatalogSource } from './catalog/catalogTypes.js';
 
 export interface ReviewApiDeps {
   corsOrigin:    string | string[];
@@ -33,6 +35,11 @@ export interface ReviewApiDeps {
    * Omisso → verificador por omissão, lido do ambiente (fail-closed).
    */
   jwtVerifier?: JwtVerifier;
+  /**
+   * Issue #52: catálogo de produção SÓ DE LEITURA. Omisso (CATALOG_MODE
+   * disabled, a omissão) → /api/catalog/* responde 503 CATALOG_DISABLED.
+   */
+  catalogSource?: CatalogSource;
 }
 
 /**
@@ -40,7 +47,7 @@ export interface ReviewApiDeps {
  * tabelas que os serviços usam (ACTION_ROLES, ER_ACTION_ROLES). Os serviços
  * continuam a verificar o papel; isto é uma segunda camada, à entrada.
  */
-export const MUTATION_ROLE_MATRIX: ReadonlyArray<{ method: 'PATCH'; path: string; roles: readonly UserRole[] }> = [
+export const MUTATION_ROLE_MATRIX: ReadonlyArray<{ method: 'PATCH' | 'POST'; path: string; roles: readonly UserRole[] }> = [
   ...(['venues', 'activities'] as const).flatMap((resource) =>
     (['approve', 'reject', 'promote'] as const).map((action) => ({
       method: 'PATCH' as const,
@@ -51,6 +58,8 @@ export const MUTATION_ROLE_MATRIX: ReadonlyArray<{ method: 'PATCH'; path: string
   { method: 'PATCH', path: '/api/entity-resolution/:activityId/accept',      roles: ER_ACTION_ROLES.accept },
   { method: 'PATCH', path: '/api/entity-resolution/:activityId/override',    roles: ER_ACTION_ROLES.override },
   { method: 'PATCH', path: '/api/entity-resolution/:activityId/propose-new', roles: ER_ACTION_ROLES.proposeNew },
+  // Issue #62: revisão humana de elegibilidade 60+ (mesmos papéis que aprovam).
+  { method: 'POST',  path: '/api/activities/:id/eligibility-reviews',       roles: ACTION_ROLES.approve },
 ];
 
 export function createApp(deps: ReviewApiDeps): Hono {
@@ -64,8 +73,8 @@ export function createApp(deps: ReviewApiDeps): Hono {
   // 2. Leitura: qualquer papel válido (viewer+), aplicado a toda a /api/*.
   app.use('/api/*', requireRole(...VALID_ROLES));
   // 3. Escrita: papel exigido por rota, antes de chegar ao serviço.
-  for (const { path, roles } of MUTATION_ROLE_MATRIX) {
-    app.patch(path, requireRole(...roles));
+  for (const { method, path, roles } of MUTATION_ROLE_MATRIX) {
+    app.on(method, path, requireRole(...roles));
   }
 
   app.get('/health', (c) => c.json({
@@ -80,6 +89,23 @@ export function createApp(deps: ReviewApiDeps): Hono {
   app.route('/api/ingestion-runs',    ingestionRunRoutes(deps.runRepo));
   app.route('/api/stats',             statsRoutes(deps.statsRepo));
   app.route('/api/entity-resolution', entityResolutionRoutes(deps.erService));
+
+  // Issue #52 — catálogo de produção, SÓ LEITURA, isolado da fila de staging.
+  // Escritas recusadas ANTES de qualquer fonte (405), mesmo com o catálogo activo.
+  // Middleware (não handlers de escrita): o catálogo não regista NENHUMA rota de escrita.
+  const catalogReadOnly: import('hono').MiddlewareHandler = async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+      return c.json({ error: 'Catálogo de produção é só de leitura nesta fase' }, 405);
+    }
+    await next();
+  };
+  app.use('/api/catalog', catalogReadOnly);
+  app.use('/api/catalog/*', catalogReadOnly);
+  if (deps.catalogSource) {
+    app.route('/api/catalog', catalogRoutes(deps.catalogSource));
+  } else {
+    app.get('/api/catalog/*', (c) => c.json({ error: 'Catálogo de produção desactivado', code: 'CATALOG_DISABLED' }, 503));
+  }
 
   return app;
 }

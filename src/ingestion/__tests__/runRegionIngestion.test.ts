@@ -60,7 +60,12 @@ function memoryRepos() {
         return out;
       },
     },
-    activityStaging: { insertBatch: async (items, persisted) => items.filter((d) => persisted.some((p) => p.source_item_id === d.item.source_item_id)).length },
+    activityStaging: {
+      insertBatch: async (items, persisted) => items.filter((d) => persisted.some((p) => p.source_item_id === d.item.source_item_id)).length,
+      // Cada raw gravado tem linha em staging neste fake.
+      stagedCountsBySourceItem: async (sourceKey, _product, ids) =>
+        new Map(ids.map((id) => [id, raw.filter((r) => r.source_key === sourceKey && r.source_item_id === id).length])),
+    },
   };
   return { repos, raw };
 }
@@ -167,12 +172,13 @@ describe('runRegionIngestion', () => {
     expect(a.sources[0]!.summary).toMatchObject({ rawItemsCollected: 2, rawItemsPersisted: 2 });
   });
 
-  it('a mesma região duas vezes com os MESMOS repositórios: cada execução grava as suas linhas (chave por run)', async () => {
+  it('a mesma região duas vezes com os MESMOS repositórios: a 2.ª não grava nada (idempotência entre execuções, 04/12/2026)', async () => {
     const { deps, memory } = makeDeps();
-    await runRegionIngestion('buzios', { dryRun: false, sinceDays: SINCE_DAYS }, deps);
-    await runRegionIngestion('buzios', { dryRun: false, sinceDays: SINCE_DAYS }, deps);
-    expect(memory.raw).toHaveLength(2);
-    expect(memory.raw[0]).toEqual(memory.raw[1]);
+    const first = await runRegionIngestion('buzios', { dryRun: false, sinceDays: SINCE_DAYS }, deps);
+    const second = await runRegionIngestion('buzios', { dryRun: false, sinceDays: SINCE_DAYS }, deps);
+    expect(memory.raw).toHaveLength(1);
+    expect(first.sources[0]!.summary).toMatchObject({ rawItemsPersisted: 1, stagedItems: 1, skippedExistingItems: 0 });
+    expect(second.sources[0]!.summary).toMatchObject({ rawItemsCollected: 1, rawItemsPersisted: 0, stagedItems: 0, skippedExistingItems: 1 });
   });
 
   it('fonte que falha → execução failed no E7 (critical) e código de saída 1, sem interromper o relatório', async () => {

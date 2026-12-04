@@ -17,3 +17,5 @@ d798df4c46a1ce877acd19943f90e90ae5e9ebb0458c5ff9fdbcf00719232c2a  0029_active_ac
 8e600ce5d8e428c3b447cef4dbf56dba3099b3e829c3a935d425f1cbe4824d6d  0026_legacy_interest_compat.rollback.sql  rollback da 0026 aplicada (executado só no staging no A6; congelado)
 0d5fe590ca163716d1f47fd62773695b6f1069b4a3490aca3ef750d5eaeb04a4  0031_suggestions_insert_columns.sql  PRODUÇÃO 2026-11-21 W0 (Issue #46; só produção)
 4f964c766090c1ef73f15462388752c68a67ab1d28d1c1927a2f4e31086dac9f  0031_suggestions_insert_columns.rollback.sql  rollback da 0031 aplicada (não executado; congelado com a 0031)
+3a45d100bf5fbfdfcf64ec77de43fd83a93e11b702ad36b6bf51ae481b0bf640  0033_activity_eligibility_reviews.sql  staging ≤2026-11-27 (SQL de4b7ee; hash = SQL aplicado; catálogo verificado 2026-12-03: 20 colunas, 12 CHECK, PK, FK, índice, RLS sem policies, service_role=ar)
+3e5d23049ab26b222b34700f5360a0eb4110c1554644ac71ac1e73a14417dc34  0033_activity_eligibility_reviews.rollback.sql  rollback da 0033 aplicada (não executado; congelado com ela)
