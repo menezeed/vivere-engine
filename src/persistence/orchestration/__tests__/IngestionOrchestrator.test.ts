@@ -23,7 +23,7 @@ function makeRepos(): { repos: IRepositorySet; mocks: Record<string, ReturnType<
     ingestionRun:    { start: mocks.runStart, finish: mocks.runFinish, markFailed: mocks.runMarkFailed },
     rawVenueItem:    { insertBatch: mocks.rawVenueInsert },
     rawActivityItem: { insertBatch: mocks.rawActInsert },
-    venueStaging:    { insertBatch: mocks.venueStageInsert },
+    venueStaging:    { insertBatch: mocks.venueStageInsert, stagedCountsBySourceItem: async (_s: string, _p: string, ids: readonly string[]) => new Map(ids.map((id) => [id, 0])) },
     activityStaging: { insertBatch: mocks.actStageInsert, stagedCountsBySourceItem: mocks.actStageCounts },
   } as IRepositorySet);
 

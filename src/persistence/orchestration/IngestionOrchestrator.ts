@@ -133,12 +133,27 @@ export class IngestionOrchestrator {
     collector: VenueCollectorContract,
     sourceConfig: SourceConfigContract,
     venueFilterRuleSet: VenueFilterRuleSet<TRuleId, TAmbiguityLabel>,
-    options: { dryRun?: boolean; limitQueries?: number } = {},
+    options: {
+      dryRun?: boolean;
+      limitQueries?: number;
+      /** Só dry-run: source_item_ids de venues já em venues_staging (instantâneo só de leitura). */
+      knownStagedIds?: ReadonlySet<string>;
+    } = {},
   ): Promise<IngestionSummary> {
     const dryRun = options.dryRun ?? false;
     const { source_key: sourceKey, product_key } = sourceConfig;
 
     logger.info({ sourceKey, productKey: product_key, dryRun }, 'iniciando ingestão de venues');
+
+    // Idempotência de venues (04/12/2026): sem esta leitura, cada execução
+    // gravava de novo todos os venues em venues_staging (a chave de conflito
+    // é o raw_venue_item_id, novo em cada run). Na escrita real, um
+    // repositório sem a leitura é recusado ANTES de abrir a run.
+    // Em dry-run os repositórios não podem ser tocados (nem lidos).
+    const venueCounts = dryRun ? undefined : this.repos.venueStaging.stagedCountsBySourceItem?.bind(this.repos.venueStaging);
+    if (!dryRun && !venueCounts) {
+      throw new Error('RECUSA: o repositório de venues_staging não lê o estado existente (idempotência); nada foi escrito');
+    }
 
     let runId: string | null = null;
 
@@ -151,11 +166,30 @@ export class IngestionOrchestrator {
       // null em dry-run. Collectors que não a usam ignoram-na.
       const collected = await collector.collect({ limitQueries: options.limitQueries, ingestionRunId: runId });
 
-      const persistedRaw = dryRun
-        ? []
-        : await this.repos.rawVenueItem.insertBatch(collected.items, runId!);
+      const ids = collected.items.map((i) => i.source_item_id);
+      const existing = dryRun
+        ? new Set(ids.filter((id) => options.knownStagedIds?.has(id)))
+        : new Set([...(await venueCounts!(sourceKey, product_key, ids))].filter(([, n]) => n > 0).map(([id]) => id));
+      const toInsert = collected.items.filter((i) => !existing.has(i.source_item_id));
+      if (existing.size > 0) {
+        logger.info({ sourceKey, productKey: product_key, skippedExisting: existing.size }, 'venues já em venues_staging saltados (idempotência entre execuções)');
+      }
 
-      const staged = await this.stageVenues(collected.items, persistedRaw, sourceConfig, venueFilterRuleSet, dryRun);
+      const persistedRaw = dryRun || toInsert.length === 0
+        ? []
+        : await this.repos.rawVenueItem.insertBatch(toInsert, runId!);
+
+      const staged = toInsert.length === 0
+        ? { stagedItems: 0, rejectedItems: 0, geoExcludedItems: 0 }
+        : await this.stageVenues(toInsert, persistedRaw, sourceConfig, venueFilterRuleSet, dryRun);
+
+      if (!dryRun && toInsert.length > 0) {
+        const after = await venueCounts!(sourceKey, product_key, toInsert.map((i) => i.source_item_id));
+        const dup = [...after].filter(([, n]) => n > 1).map(([id]) => id);
+        if (dup.length > 0) {
+          throw new Error(`duplicados em venues_staging depois da escrita (execução concorrente?): ${dup.slice(0, 20).join(', ')}`);
+        }
+      }
 
       if (!dryRun && runId) {
         await this.repos.ingestionRun.finish(runId, {
@@ -169,6 +203,7 @@ export class IngestionOrchestrator {
         dryRun,
         rawItemsCollected: collected.items.length,
         rawItemsPersisted: persistedRaw.length,
+        skippedExistingItems: existing.size,
         rawItemsErrored: collected.errors.length,
         ...staged,
       };

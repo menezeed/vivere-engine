@@ -154,3 +154,71 @@ jobs:
    - rejeitar os 6 duplicados FiSH;
    - resolver o local do Coffee Corner;
    - decidir sobre as 133 linhas da u3a em espera.
+
+## 7. Primeira escrita em staging: checkpoint e critérios (04/12/2026, NÃO executada)
+**Estado de referência** (staging, só leitura, 04/12 ~16:55 UTC):
+- 148 linhas do produto UK, **todas em `pending_review`**;
+- 26 venues da u3a em `venues_staging` (1 run, todos em `pending_review`), assinatura md5 `514eb0c0477f4b3058862a3453f55e4f`; a fonte devolve hoje exactamente os mesmos 26;
+- 1 revisão de elegibilidade;
+- 0 `ingestion_runs` em `running`;
+- assinatura md5 de (fonte/item/estado) `f80cae73064ee71a43eef91e1f52f6e6`, igual ao instantâneo `staging-snapshot-richmond-2026-12-04.csv`.
+
+A simulação na `main` `b529069`, depois do merge do PR #70, dá **0 novos e 148 em `pending_review`**, sem alertas.
+- u3a: 133 já em staging.
+- FiSH: 10 já em staging.
+  - A série "The Reader" já não está no feed, mas continua em staging e não é tocada.
+  - As "Tuesday Talk" do feed são fundidas na série existente.
+- Greenwood: 4 já em staging.
+- Age UK: bloqueada.
+
+**Bloqueio encontrado e corrigido antes do checkpoint (PR do checkpoint):**
+- A ingestão de **venues** não era idempotente: a chave de conflito é o `raw_venue_item_id`, novo em cada run.
+- A primeira escrita teria duplicado os 26 venues da u3a em `venues_staging`.
+- Agora o orquestrador salta os venues já em staging (mesma fonte, item e produto) e verifica duplicados depois da escrita.
+- Um repositório sem esta leitura é recusado antes de abrir a run.
+- Tem testes em `IngestionOrchestrator.venueIdempotence.test.ts`.
+
+**Ligação ao staging, distinta da produção (código, `src/lib/envGuard.ts`):**
+- `VIVERE_ENV` tem de ser exactamente `staging`, e `production` é bloqueado.
+- `VIVERE_PRODUCTION_CONFIRM` definida dá conflito.
+- O `SUPABASE_URL` não pode mencionar o ref da produção (`ccpqngyupukdefaqvzgl`) e tem de ter o ref do staging (`jvtcgomwbfojsttepcfc`).
+- O cliente é criado com o URL **construído a partir do ref do staging**, não com o valor da variável.
+- A chave é validada só pelo formato. Com uma chave `sb_secret_`, o Supabase não permite provar o projecto, mas o URL fixo do staging impede que ela seja usada contra a produção.
+- O preflight imprime o ref e o URL efectivos e nunca a chave.
+
+**Critérios** (verificados automaticamente; se algum falhar, o código de saída é 1 e o resultado fica em `checkpoint.json`):
+
+| Critério | Como é verificado |
+|---|---|
+| 0 novos | `--expect-new=0`: linhas (fonte/item) depois menos antes |
+| 148 em `pending_review` | `--expect-pending=148`, lido depois da escrita |
+| Nenhuma duplicação | Nenhum par fonte/item mais de uma vez em `activities_staging`. Os scripts também verificam por série depois da escrita. |
+| Nenhuma decisão humana alterada | `proposal_status` igual em todas as linhas que já existiam; nº de revisões de elegibilidade igual antes e depois |
+| Nada removido | Todas as linhas de antes continuam lá |
+| 0 venues novos e nenhum venue duplicado | `--expect-new-venues=0`; a mesma comparação antes e depois em `venues_staging` |
+
+**Comandos** (Git Bash, num worktree limpo no commit aprovado; o ficheiro de ambiente fica fora do repositório):
+```bash
+OUT=/c/Projects/Vivere/reviews/staging-primeira-escrita-$(date -u +%Y%m%dT%H%MZ)
+INV=/c/Projects/Vivere/vivere-60plus/.qa-worktrees/catalogo-inventario-publicado-2026-12-03.csv
+ENVF="<ficheiro de ambiente do staging>"
+
+# 1) Preflight SÓ DE LEITURA: tem de sair com 0 e mostrar project_ref jvtcgomwbfojsttepcfc
+npx tsx --env-file="$ENVF" scripts/run-richmond-weekly.ts --out="$OUT" --preflight --confirm=staging --expect-new=0 --expect-pending=148 --expect-new-venues=0
+
+# 2) Escrita em staging (só depois do preflight OK)
+npx tsx --env-file="$ENVF" scripts/run-richmond-weekly.ts --out="$OUT" --apply --confirm=staging --catalog="$INV" --expect-new=0 --expect-pending=148 --expect-new-venues=0
+```
+
+**Resultado esperado**
+- O código de saída é 0.
+- `checkpoint.json` tem `"cumprido": true`.
+- `resumo.md` mostra 0 novos e 148 em `pending_review`.
+- `staging-depois.csv` é igual a `staging-antes.csv`, e `staging-venues-depois.csv` é igual a `staging-venues-antes.csv`.
+- **`ingestion_runs`:** a u3a abre sempre 2 runs (venues e actividades), que terminam em `success` com 0 linhas gravadas. A FiSH e a curadoria não abrem runs quando não há nada a inserir. São registos de auditoria, não dados de actividades.
+
+**Se falhar**
+- Parar, sem repetir nem reparar a meio.
+- Com 0 novos, não há nada a reverter.
+- Se tiver entrado alguma linha, usar o rollback por run: `scripts/staging/ingestion-run-rollback.staging.sql`, com autorização própria.
+- Durante a janela da escrita não se fazem revisões no Admin: uma revisão em paralelo apareceria como "decisão humana alterada".

@@ -21,7 +21,20 @@
  *   No fim lê o staging (só leitura) e grava staging-depois.csv, que serve de
  *   --staging-snapshot à simulação da semana seguinte.
  *
- * Código de saída: 0 OK; 1 se algum passo falhou ou houve duplicados depois da escrita.
+ * Preflight SÓ DE LEITURA (antes da primeira escrita; não corre nenhuma etapa):
+ *   npx tsx --env-file=<ambiente de staging> scripts/run-richmond-weekly.ts \
+ *     --out=<pasta> --preflight --confirm=staging [--expect-new=0 --expect-pending=148]
+ *   Valida o envGuard (só staging), lê o estado do staging (staging-antes.csv),
+ *   as ingestion_runs em "running", o nº de revisões de elegibilidade e os
+ *   venues em venues_staging (staging-venues-antes.csv).
+ *
+ * Na escrita, o estado é lido ANTES e DEPOIS (só leitura) e comparado:
+ * linhas removidas, decisões humanas alteradas (proposal_status, revisões de
+ * elegibilidade), séries duplicadas e, com --expect-new / --expect-pending,
+ * os números combinados (--expect-new-venues para venues_staging).
+ * Qualquer falha → código 1 e checkpoint.json.
+ *
+ * Código de saída: 0 OK; 1 se algum passo falhou, houve duplicados ou um critério do checkpoint falhou.
  * Nunca aprova, promove nem publica (publicationGuard bloqueia produtos não-BR até U8).
  */
 import { spawnSync } from 'node:child_process';
@@ -30,6 +43,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildRunSummary, renderRunSummaryMarkdown, type StepResult } from '../src/operations/richmondWeeklyReport';
 import { parseStagingSnapshot, type StagingSnapshotRow } from '../src/persistence/stagingSnapshot';
+import { checkpointFailures, compareStaging, preflightFailures, type CheckpointExpectations } from '../src/operations/stagingCheckpoint';
+
+const SOURCES = ['u3a_richmond', 'fish_neighbourhood_care', 'greenwood_hhhvc', 'richmond_good_neighbours'] as const;
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PRODUCT = ['vivere', '60', 'plus', 'uk', 'test'].join('-');
@@ -37,24 +53,33 @@ const PRODUCT = ['vivere', '60', 'plus', 'uk', 'test'].join('-');
 const arg = (argv: readonly string[], name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 export interface WeeklyOptions {
-  out: string; apply: boolean; catalog?: string; stagingSnapshot?: string; fishIcsFile?: string; today?: string;
+  out: string; apply: boolean; preflight: boolean; expect: CheckpointExpectations; expectNewVenues?: number; catalog?: string; stagingSnapshot?: string; fishIcsFile?: string; today?: string;
 }
 
 export function parseWeeklyArgs(argv: readonly string[]): WeeklyOptions {
   const out = arg(argv, 'out');
   if (!out) throw new Error('--out=<pasta> é obrigatório');
   const apply = argv.includes('--apply');
-  if (apply && arg(argv, 'confirm') !== 'staging') throw new Error('RECUSA: --apply exige --confirm=staging');
+  const preflight = argv.includes('--preflight');
+  if (apply && preflight) throw new Error('RECUSA: --preflight é só leitura; não combina com --apply');
+  if ((apply || preflight) && arg(argv, 'confirm') !== 'staging') throw new Error(`RECUSA: ${apply ? '--apply' : '--preflight'} exige --confirm=staging`);
+  const int = (name: string): number | undefined => {
+    const v = arg(argv, name);
+    if (v === undefined) return undefined;
+    if (!/^\d+$/.test(v)) throw new Error(`--${name} tem de ser um inteiro >= 0`);
+    return Number(v);
+  };
+  const expect: CheckpointExpectations = { newRows: int('expect-new'), pendingAfter: int('expect-pending') };
   const stagingSnapshot = arg(argv, 'staging-snapshot');
-  if (apply && stagingSnapshot) throw new Error('RECUSA: --staging-snapshot só em simulação (na escrita o estado é lido da BD)');
-  const known = new Set(['out', 'apply', 'confirm', 'catalog', 'staging-snapshot', 'fish-ics-file', 'today']);
+  if ((apply || preflight) && stagingSnapshot) throw new Error('RECUSA: --staging-snapshot só em simulação (na escrita o estado é lido da BD)');
+  const known = new Set(['out', 'apply', 'preflight', 'confirm', 'expect-new', 'expect-pending', 'expect-new-venues', 'catalog', 'staging-snapshot', 'fish-ics-file', 'today']);
   for (const a of argv.slice(2)) {
     const name = a.replace(/^--/, '').split('=')[0]!;
     if (!a.startsWith('--') || !known.has(name)) throw new Error(`opção desconhecida: ${a}`);
   }
   // Os passos correm com cwd na raiz do repo: caminhos absolutos.
   const abs = (p: string | undefined) => (p ? resolve(p) : undefined);
-  return { out: resolve(out), apply, catalog: abs(arg(argv, 'catalog')), stagingSnapshot: abs(stagingSnapshot), fishIcsFile: abs(arg(argv, 'fish-ics-file')), today: arg(argv, 'today') };
+  return { out: resolve(out), apply, preflight, expect, expectNewVenues: int('expect-new-venues'), catalog: abs(arg(argv, 'catalog')), stagingSnapshot: abs(stagingSnapshot), fishIcsFile: abs(arg(argv, 'fish-ics-file')), today: arg(argv, 'today') };
 }
 
 /** Argumentos de cada passo (função pura, testada). */
@@ -84,6 +109,10 @@ function runStep(step: StepResult['step'], args: string[], out: string): StepRes
   return { step, status: 'falhou', exit_code: r.status, error: lastLine.slice(0, 300) };
 }
 
+const toCsv = (rows: readonly StagingSnapshotRow[]) =>
+  ['source_key,source_item_id,proposal_status', ...[...rows].sort((a, b) => `${a.source_key}/${a.source_item_id}`.localeCompare(`${b.source_key}/${b.source_item_id}`)).map((r) => `${r.source_key},${r.source_item_id},${r.proposal_status}`)].join('\n') + '\n';
+const countStatus = (rows: readonly StagingSnapshotRow[]) => rows.reduce<Record<string, number>>((m, r) => ((m[r.proposal_status] = (m[r.proposal_status] ?? 0) + 1), m), {});
+
 const readJson = <T>(path: string): T | null => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as T : null);
 
 export async function main(argv: readonly string[] = process.argv): Promise<number> {
@@ -93,7 +122,35 @@ export async function main(argv: readonly string[] = process.argv): Promise<numb
 
   // Escrita: valida o envGuard ANTES de qualquer pedido às fontes.
   let db: Awaited<ReturnType<typeof import('../src/persistence/client/supabase')['getSupabaseClient']>> | null = null;
-  if (o.apply) db = (await import('../src/persistence/client/supabase')).getSupabaseClient();
+  let before: { rows: StagingSnapshotRow[]; venues: StagingSnapshotRow[]; reviews: number } | null = null;
+  if (o.apply || o.preflight) {
+    db = (await import('../src/persistence/client/supabase')).getSupabaseClient();
+    const guard = (await import('../src/lib/envGuard')).assertEnvironment();
+    const st = await import('../src/persistence/stagingState');
+    const rows = await st.stagingRowsForProduct(db, PRODUCT);
+    const venues = await st.stagingVenueRowsForProduct(db, PRODUCT);
+    const reviews = await st.eligibilityReviewCount(db);
+    const running = await st.runningRunSources(db, SOURCES);
+    before = { rows, venues, reviews };
+    writeFileSync(join(o.out, 'staging-antes.csv'), toCsv(rows));
+    writeFileSync(join(o.out, 'staging-venues-antes.csv'), toCsv(venues));
+    const failures = [
+      ...preflightFailures(rows, running, o.expect),
+      ...preflightFailures(venues, [], {}).map((f) => f.replace('FALHA preflight:', 'FALHA preflight (venues):')),
+    ];
+    const pf = {
+      gerado_em: new Date().toISOString(), modo: o.preflight ? 'PREFLIGHT (só leitura)' : 'ESCRITA EM STAGING (estado antes)',
+      ambiente: { environment: guard.environment, project_ref: guard.projectRef, url: guard.supabaseUrl,
+        formato_da_chave: guard.serviceKeyFormat, ligacao_chave_projecto: guard.serviceKeyProjectBinding },
+      staging: { linhas: rows.length, por_estado: countStatus(rows), revisoes_elegibilidade: reviews, runs_em_running: running,
+        venues: { linhas: venues.length, por_estado: countStatus(venues) } },
+      esperado: { ...o.expect, newVenues: o.expectNewVenues }, falhas: failures,
+    };
+    writeFileSync(join(o.out, 'preflight.json'), JSON.stringify(pf, null, 2));
+    console.log(JSON.stringify(pf, null, 2));
+    if (o.preflight) return failures.length > 0 ? 1 : 0;
+    if (failures.length > 0) { console.error('RECUSA: o preflight falhou; nada foi escrito.'); return 1; }
+  }
 
   console.log(`=== Richmond semanal — ${o.apply ? 'ESCRITA EM STAGING' : 'SIMULAÇÃO (nada é gravado)'} — saída ${o.out} ===`);
   const steps: StepResult[] = [];
@@ -106,12 +163,25 @@ export async function main(argv: readonly string[] = process.argv): Promise<numb
 
   let staging: StagingSnapshotRow[] | null = null;
   let stagingLabel = 'não verificado (simulação sem --staging-snapshot)';
-  if (db) {
-    const { stagingRowsForProduct } = await import('../src/persistence/stagingState');
-    staging = await stagingRowsForProduct(db, PRODUCT);
-    const csv = ['source_key,source_item_id,proposal_status', ...staging.map((r) => `${r.source_key},${r.source_item_id},${r.proposal_status}`)].join('\n') + '\n';
-    writeFileSync(join(o.out, 'staging-depois.csv'), csv);
+  const extraAlerts: string[] = [];
+  if (db && before) {
+    const st = await import('../src/persistence/stagingState');
+    staging = await st.stagingRowsForProduct(db, PRODUCT);
+    writeFileSync(join(o.out, 'staging-depois.csv'), toCsv(staging));
     stagingLabel = `lido da BD depois da execução (${staging.length} linhas; staging-depois.csv)`;
+    const cmp = compareStaging(before.rows, staging, { before: before.reviews, after: await st.eligibilityReviewCount(db) });
+    const venuesAfter = await st.stagingVenueRowsForProduct(db, PRODUCT);
+    writeFileSync(join(o.out, 'staging-venues-depois.csv'), toCsv(venuesAfter));
+    const cmpVenues = compareStaging(before.venues, venuesAfter);
+    const failures = [
+      ...checkpointFailures(cmp, o.expect),
+      ...checkpointFailures(cmpVenues, { newRows: o.expectNewVenues }).map((f) => f.replace('FALHA checkpoint:', 'FALHA checkpoint (venues):')),
+    ];
+    extraAlerts.push(...failures);
+    writeFileSync(join(o.out, 'checkpoint.json'), JSON.stringify({
+      esperado: { ...o.expect, newVenues: o.expectNewVenues }, cumprido: failures.length === 0, falhas: failures,
+      comparacao: cmp, comparacao_venues: cmpVenues,
+    }, null, 2));
   } else if (o.stagingSnapshot) {
     staging = parseStagingSnapshot(readFileSync(o.stagingSnapshot, 'utf8'));
     stagingLabel = `instantâneo ${o.stagingSnapshot} (${staging.length} linhas; pending_review = instantâneo + novos previstos)`;
@@ -125,7 +195,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<numb
     u3a: readJson(join(o.out, 'u3a.json')), fish: readJson(join(o.out, 'fish.json')), curated: readJson(join(o.out, 'curated.json')),
     u3aAudit: new Map(audit.items.map((i) => [i.source_item_id, i.classification])),
     blockedOrganisations: Object.entries(curatedDs.organisations).filter(([, v]) => v.reuse_basis === 'blocked_terms').map(([k]) => k),
-    staging, stagingLabel, catalogLabel: o.catalog ?? null,
+    staging, stagingLabel, catalogLabel: o.catalog ?? null, extraAlerts,
   });
   writeFileSync(join(o.out, 'resumo.json'), JSON.stringify(summary, null, 2));
   writeFileSync(join(o.out, 'resumo.md'), renderRunSummaryMarkdown(summary));

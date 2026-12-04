@@ -122,3 +122,59 @@ export async function stagingRowsForProduct(
     return { ...raw, proposal_status: s.proposal_status };
   });
 }
+
+/** Nº de revisões humanas de elegibilidade (0033), SÓ LEITURA, contagem exacta sem trazer linhas. */
+export async function eligibilityReviewCount(db: SupabaseClient): Promise<number> {
+  const r = await db.schema('staging').from('activity_eligibility_reviews').select('id', { count: 'exact', head: true });
+  if (r.error) throw new Error(`leitura de activity_eligibility_reviews: ${r.error.message}`);
+  if (typeof r.count !== 'number') throw new Error('RECUSA: activity_eligibility_reviews sem contagem exacta');
+  return r.count;
+}
+
+/** Fontes (de entre as dadas) com ingestion_runs em "running". SÓ LEITURA. */
+export async function runningRunSources(db: SupabaseClient, sourceKeys: readonly string[]): Promise<string[]> {
+  const r = await db.schema('staging').from('ingestion_runs').select('source_key').eq('status', 'running').in('source_key', [...sourceKeys]).limit(READ_LIMIT);
+  if (r.error) throw new Error(`leitura de ingestion_runs: ${r.error.message}`);
+  return [...new Set(((r.data ?? []) as Array<{ source_key: string }>).map(x => x.source_key))].sort();
+}
+
+/**
+ * Nº de linhas em venues_staging por source_item_id (mesma fonte e produto).
+ * SÓ LEITURA, por blocos de ID_CHUNK, completa ou erro. venues_staging tem
+ * source_key/source_item_id próprios (não é preciso passar por raw_venue_items).
+ */
+export async function stagedVenueCountsBySourceItem(
+  db: SupabaseClient, sourceKey: string, productKey: string, sourceItemIds: readonly string[],
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>(sourceItemIds.map(id => [id, 0]));
+  const unique = [...new Set(sourceItemIds)];
+  for (let i = 0; i < unique.length; i += ID_CHUNK) {
+    const chunk = unique.slice(i, i + ID_CHUNK);
+    const r = await db.schema('staging').from('venues_staging').select('source_item_id', { count: 'exact' })
+      .eq('source_key', sourceKey).eq('product_key', productKey).in('source_item_id', chunk).limit(READ_LIMIT);
+    if (r.error) throw new Error(`leitura de venues_staging: ${r.error.message}`);
+    const rows = (r.data ?? []) as Array<{ source_item_id: string }>;
+    assertComplete('venues_staging', r.count, rows.length);
+    for (const row of rows) counts.set(row.source_item_id, (counts.get(row.source_item_id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Venues do produto em venues_staging (fonte, item, estado). SÓ LEITURA, paginado. */
+export async function stagingVenueRowsForProduct(
+  db: SupabaseClient, productKey: string,
+): Promise<Array<{ source_key: string; source_item_id: string; proposal_status: string }>> {
+  const out: Array<{ source_key: string; source_item_id: string; proposal_status: string }> = [];
+  for (let from = 0; ; from += READ_LIMIT) {
+    const r = await db.schema('staging').from('venues_staging').select('source_key, source_item_id, proposal_status', { count: 'exact' })
+      .eq('product_key', productKey).order('id').range(from, from + READ_LIMIT - 1);
+    if (r.error) throw new Error(`leitura de venues_staging: ${r.error.message}`);
+    if (typeof r.count !== 'number') throw new Error('RECUSA: venues_staging sem contagem exacta — leitura não verificável');
+    const page = (r.data ?? []) as Array<{ source_key: string; source_item_id: string; proposal_status: string }>;
+    out.push(...page);
+    if (page.length === 0 || out.length >= r.count) {
+      if (out.length !== r.count) throw new Error(`RECUSA: leitura incompleta de venues_staging (${out.length} de ${r.count})`);
+      return out;
+    }
+  }
+}

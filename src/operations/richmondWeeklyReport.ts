@@ -95,6 +95,8 @@ export interface SummaryInput {
   readonly staging: readonly StagingSnapshotRow[] | null;
   readonly stagingLabel: string;
   readonly catalogLabel: string | null;
+  /** Alertas externos (ex.: checkpoint antes/depois da escrita). Os "FALHA …" fazem falhar. */
+  readonly extraAlerts?: readonly string[];
 }
 
 const U3A = 'u3a_richmond';
@@ -195,6 +197,7 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
   }
 
   for (const s of input.steps) if (s.status === 'falhou') alertas.push(`FALHA no passo ${s.step}${s.error ? `: ${s.error}` : ''}`);
+  alertas.push(...(input.extraAlerts ?? []));
   if (!input.catalogLabel) alertas.push('catálogo publicado não verificado (sem --catalog): duplicados contra a produção não detectados');
 
   const real = fontes.filter((f) => f.fonte !== 'curadoria (total)');

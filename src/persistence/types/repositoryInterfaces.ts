@@ -61,6 +61,18 @@ export interface IVenueStagingRepository {
     persistedRaw: PersistedRawVenueItem[],
     productKey: string,
   ): Promise<number>;
+  /**
+   * Idempotência de venues entre execuções (04/12/2026): nº de linhas em
+   * venues_staging por source_item_id (mesma fonte e produto). SÓ LEITURA,
+   * completa ou erro. Opcional para não obrigar os fakes antigos; o
+   * repositório real implementa-o (teste em VenueStagingRepository) e,
+   * sem ele, a escrita real é RECUSADA pelo orquestrador.
+   */
+  stagedCountsBySourceItem?(
+    sourceKey: string,
+    productKey: string,
+    sourceItemIds: readonly string[],
+  ): Promise<Map<string, number>>;
 }
 
 /**
