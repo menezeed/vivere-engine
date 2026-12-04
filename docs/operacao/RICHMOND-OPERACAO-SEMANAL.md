@@ -106,56 +106,69 @@ Depois de uma escrita, o `staging-depois.csv` substitui esta consulta.
 | Age UK | Bloqueada pelo gate legal (`reuse_basis: blocked_terms`, cl. 5 dos termos). Não há recolha, cópia nem publicação. Só pode ser desbloqueada com consentimento escrito ou decisão legal do PO registada (`reuse_reference`). |
 | Publicação | O `publicationGuard` só permite `vivere-60-mais`, por isso o produto UK está bloqueado até à U8. O script não tem opção de publicação. |
 
-## 5. Agendamento semanal (proposta, NÃO criada em `.github/workflows/`)
-```yaml
-# .github/workflows/ingest-richmond-staging.yml (PROPOSTA: activar só com autorização do PO)
-name: ingest-richmond-staging
-on:
-  schedule: [{ cron: '30 6 * * 1' }]   # segunda 06:30 UTC; só corre a partir da main
-  workflow_dispatch: {}
-concurrency: { group: ingest-richmond, cancel-in-progress: false }
-permissions: { contents: read }
-jobs:
-  ingest:
-    runs-on: ubuntu-latest
-    environment: staging        # segredos do staging + aprovador obrigatório (configuração do PO)
-    timeout-minutes: 30
-    env:
-      VIVERE_ENV: staging
-      SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
-      SUPABASE_SERVICE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npm ci
-      - run: npx tsx scripts/run-richmond-weekly.ts --out=out --apply --confirm=staging
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: richmond-${{ github.run_id }}, path: out/, retention-days: 90 }
-      - if: always()
-        run: cat out/resumo.md >> "$GITHUB_STEP_SUMMARY"
-```
+## 5. Automação semanal no GitHub Actions (`.github/workflows/ingest-richmond-staging.yml`)
+O workflow reutiliza o comando validado (`scripts/run-richmond-weekly.ts`) e o envGuard. Não há outro pipeline de ingestão.
 
-**Monitorização**
-- O resumo aparece no *Job summary* do run e fica como artefacto durante 90 dias.
-- O run falha (com o email do GitHub) se alguma etapa falhar ou se houver duplicados depois da escrita.
-- Os relatórios não têm dados pessoais: os collectors já os sanitizam.
+**Execução manual** (*Actions → Richmond semanal (staging) → Run workflow*, ramo `main`). O campo `modo` tem três valores:
+
+| Modo | O que faz |
+|---|---|
+| `preflight` (por omissão) | Só leitura: envGuard, estado do staging e porta. |
+| `simulacao` | Preflight e depois execução sem escrita, comparada com o estado lido no preflight. |
+| `escrita` | Preflight, porta e depois `--apply --confirm=staging`, com checkpoint antes e depois. |
+
+Os campos opcionais `expect_new`, `expect_pending` e `expect_new_venues` funcionam como as opções `--expect-*`.
+
+**Agendamento: DESACTIVADO.**
+- O cron (`30 6 * * 1`, segunda às 06:30 UTC, em modo `escrita`) está só em comentário no ficheiro.
+- Activá-lo exige um PR próprio, autorizado pelo PO.
+
+**Protecções**
+- **Projecto staging fixo:** `SUPABASE_URL=https://jvtcgomwbfojsttepcfc.supabase.co` está no workflow e `VIVERE_ENV=staging`. O envGuard recusa a produção e qualquer outro URL.
+- **Ligação chave↔projecto (porta obrigatória antes da escrita):** a validação é feita pelo `scripts/richmond-weekly-gate.ts preflight`.
+  - O preflight tem de ter lido `staging.*` com a chave.
+  - O schema `staging` só é legível pelo `service_role`, e o gateway rejeita chaves de outro projecto. Por isso, uma leitura aceite prova que a chave é do staging.
+  - Sem leitura, ou com outro ref, a ligação fica `NAO_CONFIRMADA` e o job pára antes da escrita.
+- **Idempotência:**
+  - Os itens já em staging são saltados (actividades e venues).
+  - O checkpoint compara o estado antes e depois. Falha com séries duplicadas, linhas removidas ou `proposal_status` alterado, e também se o nº de revisões mudar.
+- **Concorrência:**
+  - `concurrency: richmond-staging-ingest`, com `cancel-in-progress: false`: uma segunda execução espera pela primeira.
+  - O preflight recusa avançar se houver `ingestion_runs` em `running`.
+- **Âmbito do job:** só corre a partir da `main` de `menezeed/vivere-engine`, com `permissions: contents: read` e no Environment `staging`.
+- **Segredo:** um único segredo, `STAGING_SUPABASE_SERVICE_KEY`.
+  - Só chega aos passos que o usam, por variável de ambiente.
+  - Nunca é interpolado nos scripts nem impresso.
+  - Antes de guardar o artefacto, o job confirma que nenhum ficheiro contém a chave. Se algum contiver, o artefacto não é publicado.
+- **Sem publicação:** não há aprovação, promoção ou publicação. Tudo o que entra fica em `pending_review`.
+
+**Relatório por execução**
+- O *Job summary* mostra: recolhidos, novos, já em staging, duplicados (catálogo e staging), pendentes, venues novos, decisões humanas alteradas e erros, mais o resumo por fonte.
+- Os ficheiros `relatorio.json`, `relatorio.md`, `resumo.*`, `checkpoint.json`, os CSV antes/depois e os logs ficam no artefacto `richmond-<modo>-<run>` durante 90 dias.
+- O job falha (e o GitHub envia email) se algum passo ou critério falhar.
+
+**Catálogo publicado no Actions:** não há instantâneo no runner, por isso a deduplicação contra a produção aparece como "não verificado".
+- Os itens já em staging continuam a ser saltados.
+- Uma série nova que duplique o catálogo entra em `pending_review` (não é publicada) e tem de ser rejeitada na revisão humana.
+- Para automatizar esta verificação é precisa uma credencial **só de leitura** da produção, com autorização própria.
 
 **Alternativa sem GitHub:** o mesmo comando no Agendador de Tarefas do Windows, com o ficheiro de ambiente fora do repositório. Ver `docs/operacao/agendador/`.
 
 ## 6. Ordem para pôr a funcionar (cada passo precisa de autorização própria)
-1. Rever e integrar este PR (rascunho).
-2. **Primeira escrita manual** em staging com `--apply --confirm=staging`.
-   - Resultado esperado: 0 novos e 148 em `pending_review`; `staging-depois.csv` igual ao instantâneo.
-3. Criar o Environment `staging` no GitHub, com os segredos e um aprovador, e só depois o workflow da §5.
-   - A activação do cron é uma decisão do PO.
-4. **Revisão humana**, que é independente da recolha:
+1. ~~Primeira escrita manual em staging~~. **Feita a 04/12/2026** (`reviews/staging-primeira-escrita-20261204/run-20261204T174728Z`). A escrita e a reexecução deram ambas:
+   - 0 novos e 0 duplicados;
+   - 148 em `pending_review` e 26 venues;
+   - decisões humanas preservadas.
+2. Integrar o PR do workflow.
+3. Criar o Environment `staging` (ramo `main`) com o segredo `STAGING_SUPABASE_SERVICE_KEY`.
+4. Correr manualmente `preflight` e depois `escrita`. O resultado esperado é 0 erros e nenhuma decisão humana alterada.
+5. A activação do cron é uma decisão do PO e entra num PR próprio.
+6. **Revisão humana**, que é independente da recolha:
    - rejeitar os 6 duplicados FiSH;
    - resolver o local do Coffee Corner;
    - decidir sobre as 133 linhas da u3a em espera.
 
-## 7. Primeira escrita em staging: checkpoint e critérios (04/12/2026, NÃO executada)
+## 7. Primeira escrita em staging: checkpoint e critérios (04/12/2026; executada e cumprida, ver §6)
 **Estado de referência** (staging, só leitura, 04/12 ~16:55 UTC):
 - 148 linhas do produto UK, **todas em `pending_review`**;
 - 26 venues da u3a em `venues_staging` (1 run, todos em `pending_review`), assinatura md5 `514eb0c0477f4b3058862a3453f55e4f`; a fonte devolve hoje exactamente os mesmos 26;
