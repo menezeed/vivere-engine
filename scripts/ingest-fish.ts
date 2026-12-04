@@ -17,6 +17,8 @@
  *   - --catalog=<ficheiro> (instantâneo só de leitura do catálogo publicado):
  *     séries que duplicam o catálogo (confirmado/provavel) ficam fora da
  *     inserção, salvo --incluir-duplicados-catalogo (decisão humana);
+ *   - --staging-snapshot=<csv> (SÓ em dry-run): instantâneo só de leitura do
+ *     staging; a simulação salta as séries que já lá estão, como a escrita real;
  *   - tudo entra como pending_review / venue unresolved. Nunca aprova,
  *     promove nem publica (publicationGuard bloqueia produtos não-BR).
  */
@@ -35,6 +37,7 @@ function loadCatalog(path: string | undefined): PublishedActivityRef[] | null {
 import type { RawActivityItem } from '../src/types/RawActivityItem';
 import type { SourceConfigContract } from '../src/persistence/types/collectorContracts';
 import { assertNoRunningRun, stagedCountsBySeries } from '../src/collectors/fish-ics/fishStagingState';
+import { parseStagingSnapshot, stagedIdsForSource } from '../src/persistence/stagingSnapshot';
 
 const arg = (argv: readonly string[], name: string) => argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
@@ -54,13 +57,17 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   if (apply && arg(argv, 'confirm') !== 'staging') throw new Error('RECUSA: --apply exige --confirm=staging');
   const today = arg(argv, 'today') ?? londonToday();
   const reportPath = arg(argv, 'report');
+  const stagingSnapshotPath = arg(argv, 'staging-snapshot');
+  if (stagingSnapshotPath && apply) throw new Error('RECUSA: --staging-snapshot só é aceite em dry-run (na escrita o estado é lido da BD)');
 
   const snapshot = parsePreviewSnapshot(JSON.parse(readFileSync(snapshotPath, 'utf8')));
   const plan = planFromSnapshot(snapshot, today);
 
   const planned = plan.items.map(i => i.source_item_id);
   const db = apply ? await stagingDb() : null;
-  let existing = new Set<string>();
+  let existing = stagingSnapshotPath
+    ? stagedIdsForSource(parseStagingSnapshot(readFileSync(stagingSnapshotPath, 'utf8')), FISH_CONFIG.source_key)
+    : new Set<string>();
   if (db) {
     await assertNoRunningRun(db, FISH_CONFIG.source_key);
     const before = await stagedCountsBySeries(db, FISH_CONFIG.source_key, FISH_CONFIG.product_key, planned);
@@ -116,6 +123,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
       ocorrencias_passadas_removidas: plan.past_occurrences_removed,
       a_inserir: insert.length,
       ja_existentes_saltadas: skip.length,
+      estado_staging: db ? 'lido da BD' : stagingSnapshotPath ? `instantâneo ${stagingSnapshotPath}` : 'não verificado (dry-run sem --staging-snapshot)',
       ocorrencias_a_inserir: insert.reduce((n, i) => n + i.occurrences.length, 0),
       proposta_elegibilidade: byClass,
       duplicados_u3a: duplicates.length,

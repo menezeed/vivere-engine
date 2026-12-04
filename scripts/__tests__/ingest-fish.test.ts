@@ -56,4 +56,23 @@ describe('ingest-fish', () => {
     expect(r.linhas_gravadas).toBe(0);
     expect(r.snapshot.pedidos_http_nesta_execucao).toBe(0);
   });
+
+  it('dry-run com --staging-snapshot: salta as séries já em staging, sem BD', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const snap = snapshotFile();
+    const staging = `${snap}.staging.csv`;
+    writeFileSync(staging, 'source_key,source_item_id,proposal_status\nfish_neighbourhood_care,series:coffee:wed:1030,pending_review\nu3a_richmond,series:coffee:wed:1030,pending_review\n');
+    created.push(staging);
+    const report = `${snap}.out2.json`;
+    await main(['node', 'x', `--snapshot=${snap}`, '--today=2026-11-26', `--staging-snapshot=${staging}`, `--report=${report}`]);
+    created.push(report);
+    const r = JSON.parse(readFileSync(report, 'utf8'));
+    expect(r.contagens).toMatchObject({ a_inserir: 0, ja_existentes_saltadas: 1 });
+    expect(r.contagens.estado_staging).toMatch(/^instantâneo/);
+  });
+
+  it('--staging-snapshot com --apply é recusado (na escrita o estado vem da BD)', async () => {
+    await expect(main(['node', 'x', '--snapshot=/nao/existe.json', '--apply', '--confirm=staging', '--staging-snapshot=s.csv']))
+      .rejects.toThrow(/staging-snapshot só é aceite em dry-run/);
+  });
 });

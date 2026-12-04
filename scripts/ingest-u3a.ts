@@ -8,6 +8,9 @@
  *         --staged-ids=<ficheiro> (só com --dry-run: source_item_ids já em
  *         activities_staging, um por linha ou separados por espaço, lidos à
  *         parte em só leitura; a simulação conta-os como "já existentes"),
+ *         --staging-snapshot=<csv> (só com --dry-run: instantâneo só de
+ *         leitura do staging, source_key,source_item_id,proposal_status;
+ *         alternativa ao --staged-ids, usa só as linhas da u3a),
  *         --catalog=<ficheiro> (instantâneo só de leitura do catálogo
  *         publicado: o relatório lista possíveis duplicados; não retém nada,
  *         a decisão fica na revisão humana).
@@ -34,6 +37,7 @@ import { applyGeographicGate } from '../src/pipeline/stages/01-geographic-gate';
 import { detectRecurrenceItems } from '../src/pipeline/stages/02-recurrence-detection';
 import { IngestionOrchestrator } from '../src/persistence/orchestration/IngestionOrchestrator';
 import { reposForRun } from '../src/persistence/orchestration/reposForRun';
+import { parseStagingSnapshot, stagedIdsForSource } from '../src/persistence/stagingSnapshot';
 import { catalogDuplicateReport, candidateFromRawItem, parsePublishedSnapshot, publishedCatalogDuplicates } from '../src/review-api/eligibility/catalogDuplicates';
 
 /** Lista de source_item_ids (um por linha ou separados por espaço/vírgula). */
@@ -51,8 +55,13 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   const reportPath = argv.find((a) => a.startsWith('--report='))?.slice('--report='.length);
   const stagedIdsPath = argv.find((a) => a.startsWith('--staged-ids='))?.slice('--staged-ids='.length);
   if (stagedIdsPath && !dryRun) throw new Error('--staged-ids só é aceite com --dry-run (na escrita real o estado é lido da BD)');
-  const knownStagedIds = stagedIdsPath ? parseStagedIds(readFileSync(stagedIdsPath, 'utf8')) : undefined;
+  const snapshotPath = argv.find((a) => a.startsWith('--staging-snapshot='))?.slice('--staging-snapshot='.length);
+  if (snapshotPath && !dryRun) throw new Error('--staging-snapshot só é aceite com --dry-run (na escrita real o estado é lido da BD)');
+  if (snapshotPath && stagedIdsPath) throw new Error('usar --staged-ids OU --staging-snapshot, não os dois');
   const cfg = U3A_RICHMOND_CONFIG;
+  const knownStagedIds = stagedIdsPath
+    ? parseStagedIds(readFileSync(stagedIdsPath, 'utf8'))
+    : snapshotPath ? stagedIdsForSource(parseStagingSnapshot(readFileSync(snapshotPath, 'utf8')), cfg.source_key) : undefined;
   const nowIso = new Date().toISOString();
   const today = localDate(nowIso, cfg.timezone);
 
@@ -104,7 +113,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   };
 
   console.log(`Venues:      recolhidos ${venueSummary.rawItemsCollected}, persistidos ${venueSummary.rawItemsPersisted}, staged ${venueSummary.stagedItems}, fora da região ${venueSummary.geoExcludedItems}, excluídos ${venueSummary.rawItemsErrored} ${JSON.stringify(report.venue_exclusions)}`);
-  console.log(`Actividades: recolhidas ${activitySummary.rawItemsCollected}, persistidas ${activitySummary.rawItemsPersisted}, staged ${activitySummary.stagedItems}, já em staging (saltadas) ${activitySummary.skippedExistingItems ?? 0}${dryRun && !knownStagedIds ? ' [sem --staged-ids: não verificado]' : ''}, excluídas ${activitySummary.rawItemsErrored} ${JSON.stringify(report.activity_exclusions)}`);
+  console.log(`Actividades: recolhidas ${activitySummary.rawItemsCollected}, persistidas ${activitySummary.rawItemsPersisted}, staged ${activitySummary.stagedItems}, já em staging (saltadas) ${activitySummary.skippedExistingItems ?? 0}${dryRun && !knownStagedIds ? ' [sem --staged-ids/--staging-snapshot: não verificado]' : ''}, excluídas ${activitySummary.rawItemsErrored} ${JSON.stringify(report.activity_exclusions)}`);
   if (reportPath) {
     writeFileSync(reportPath, JSON.stringify(report, null, 2));
     console.log(`Relatório: ${reportPath}`);
