@@ -13,6 +13,11 @@
     a 0027 só depois dos critérios de adopção — docs/runbooks/production-rollout.md)
 ```
 
+(ESTADO REAL EM PRODUÇÃO, 21/11/2026, Issue #46 e APPLIED.sha256: W0 = 0031; W1 = 0030 (passo 1b) → 0024 → 0025
+ → 0026; a 0029 também está anotada com a produção. As notas "PROPOSTA, NÃO APLICADA" nos cabeçalhos da 0026, 0030
+ e 0031 e nas secções abaixo são do momento em que foram escritas e ficam congeladas (hash). O registo de verdade é
+ o APPLIED.sha256. A 0027, a 0028 e a 0032 não constam dele como aplicadas em produção.)
+
 (0032: privilégio mínimo em produção (PR #49) — proposta só de produção, NÃO aplicada em nenhum ambiente;
  a aplicação exige autorização própria, backup ≤ 24 h e o runbook do PR #49. A reserva em
  db/migrations/RESERVED foi removida no merge do #49.)
