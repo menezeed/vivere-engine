@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PersistedRawActivityItem } from '../types/persistenceTypes';
 import type { RecurrenceDetectedItem } from '../../pipeline/stages/02-recurrence-detection';
 import { logger } from '../../lib/logger';
+import { stagedCountsBySeries } from '../stagingState';
 
 /**
  * Persiste atividades em staging.activities_staging (Camada B).
@@ -28,6 +29,11 @@ export class ActivityStagingRepository {
   private static readonly BATCH_SIZE = 50;
 
   constructor(private readonly db: SupabaseClient) {}
+
+  /** Ver IActivityStagingRepository.stagedCountsBySourceItem (mesma leitura da FiSH/curadoria). */
+  stagedCountsBySourceItem(sourceKey: string, productKey: string, sourceItemIds: readonly string[]): Promise<Map<string, number>> {
+    return stagedCountsBySeries(this.db, sourceKey, productKey, sourceItemIds);
+  }
 
   async insertBatch(
     items: RecurrenceDetectedItem[],

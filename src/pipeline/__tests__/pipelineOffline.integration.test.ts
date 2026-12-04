@@ -125,6 +125,8 @@ function memoryRepos() {
         }
         return count;
       },
+      stagedCountsBySourceItem: async (sourceKey, _product, ids) =>
+        new Map(ids.map((id) => [id, staged.filter((d) => d.item.source_key === sourceKey && d.item.source_item_id === id).length])),
     },
   };
   return { repos, raw, staged, runs };
@@ -314,7 +316,7 @@ describe('L7 — pipeline offline: fixtures → collector → orquestrador → f
     expect(staged).toHaveLength(3);
   });
 
-  it('a mesma fonte em duas execuções (run ids distintos) grava as linhas de cada execução, como a chave real permite', async () => {
+  it('a mesma fonte em duas execuções (run ids distintos): a 2.ª salta o que já está em staging (idempotência entre execuções, 04/12/2026)', async () => {
     const { repos, raw, runs } = memoryRepos();
     const config = AVAILABLE_INSTANCES['buzios']!;
     const orchestrator = new IngestionOrchestrator(repos);
@@ -322,7 +324,6 @@ describe('L7 — pipeline offline: fixtures → collector → orquestrador → f
       await orchestrator.runActivityIngestion(new WordPressContentCollector(fakeApiClient(loadPosts('buzios')), config), config, { sinceDays: SINCE_DAYS });
     }
     expect(runs.map((r) => r.id)).toEqual(['run-1', 'run-2']);
-    expect(raw).toHaveLength(2);
-    expect(raw[0]).toEqual(raw[1]);
+    expect(raw).toHaveLength(1);
   });
 });

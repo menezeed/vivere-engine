@@ -324,12 +324,15 @@ describe('idempotência', () => {
     }
   });
 
-  it('limite documentado: com --force-rerun, um ingestion_run novo grava linhas novas (Camada A append-only por execução)', async () => {
+  it('com --force-rerun, um ingestion_run novo NÃO grava de novo o que já está em staging (idempotência entre execuções, 04/12/2026)', async () => {
     const { deps, memory } = makeDeps();
     await runAssistedIngestion(args(), deps);
+    const rawAfterFirst = new Map(memory.store.raw);
+    const stagedAfterFirst = new Map(memory.store.staged);
     const out = await runAssistedIngestion(args({ forceRerun: true }), deps);
     expect(out.exitCode).toBe(EXIT_OK);
-    expect(memory.store.raw.size).toBe(6);
+    expect(memory.store.raw).toEqual(rawAfterFirst);
+    expect(memory.store.staged).toEqual(stagedAfterFirst);
     expect(memory.store.runs).toEqual(['run-1', 'run-2']);
   });
 });

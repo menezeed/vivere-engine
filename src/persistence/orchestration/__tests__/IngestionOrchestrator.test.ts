@@ -16,6 +16,7 @@ function makeRepos(): { repos: IRepositorySet; mocks: Record<string, ReturnType<
     rawActInsert:     vi.fn().mockResolvedValue([{ id: 'raw-a-1', source_item_id: 'post_001' }]),
     venueStageInsert: vi.fn().mockResolvedValue(3),
     actStageInsert:   vi.fn().mockResolvedValue(2),
+    actStageCounts:   vi.fn().mockResolvedValue(new Map()),
   };
 
   const repos = RepositoryFactory.fromObject({
@@ -23,7 +24,7 @@ function makeRepos(): { repos: IRepositorySet; mocks: Record<string, ReturnType<
     rawVenueItem:    { insertBatch: mocks.rawVenueInsert },
     rawActivityItem: { insertBatch: mocks.rawActInsert },
     venueStaging:    { insertBatch: mocks.venueStageInsert },
-    activityStaging: { insertBatch: mocks.actStageInsert },
+    activityStaging: { insertBatch: mocks.actStageInsert, stagedCountsBySourceItem: mocks.actStageCounts },
   } as IRepositorySet);
 
   return { repos, mocks };
@@ -236,7 +237,7 @@ describe('RepositoryFactory.fromObject', () => {
       rawVenueItem:    { insertBatch: vi.fn() },
       rawActivityItem: { insertBatch: vi.fn() },
       venueStaging:    { insertBatch: vi.fn() },
-      activityStaging: { insertBatch: vi.fn() },
+      activityStaging: { insertBatch: vi.fn(), stagedCountsBySourceItem: vi.fn() },
     } as unknown as IRepositorySet;
 
     const result = RepositoryFactory.fromObject(mockRepos);
