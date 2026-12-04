@@ -1,15 +1,27 @@
 import { Hono } from 'hono';
 import type { ReviewService } from '../services/ReviewService';
-import { NotFoundError, ForbiddenError } from '../services/ReviewService';
+import { NotFoundError, ForbiddenError, InvalidQueryError, EligibilityBlockedError } from '../services/ReviewService';
+import { ReviewValidationError } from '../eligibility/humanReview';
+import { parseEligibilityFilter } from '../eligibility/eligibilityAudit';
 import type { AuthUser } from '../types/reviewTypes';
 import { logger } from '../../lib/logger';
+import { requireUuidParam } from '../middleware/uuidParam';
+import { rejectInvalidIntQuery } from '../middleware/paginationQuery';
 
 type Env = { Variables: { user: AuthUser } };
 
 export function activityRoutes(reviewService: ReviewService): Hono<Env> {
   const router = new Hono<Env>();
+  // :id tem de ser UUID → 400 (sem consultar a base). Depois de auth/papéis.
+  router.use('/:id', requireUuidParam('id'));
+  router.use('/:id/*', requireUuidParam('id'));
 
   router.get('/', async (c) => {
+    const invalid = rejectInvalidIntQuery(c, ['page', 'pageSize']);
+    if (invalid) return invalid;
+    // Issue #62: ?eligibility=confirmed_60plus,likely_suitable,unclear,unsuitable,not_audited
+    const eligibility = parseEligibilityFilter(c.req.query('eligibility'));
+    if (eligibility === 'invalid') return c.json({ error: 'Parâmetro eligibility inválido' }, 400);
     try {
       const result = await reviewService.listActivities({
         page:             c.req.query('page')             ? Number(c.req.query('page'))             : undefined,
@@ -21,9 +33,11 @@ export function activityRoutes(reviewService: ReviewService): Hono<Env> {
         source:           c.req.query('source')           || undefined,
         sort:             c.req.query('sort')             || undefined,
         order:            (c.req.query('order') as 'asc' | 'desc') || undefined,
+        ...(eligibility ? { eligibility } : {}),
       });
       return c.json(result);
     } catch (err) {
+      if (err instanceof InvalidQueryError) return c.json({ error: err.message }, 400);
       logger.error({ err }, 'activities list error');
       return c.json({ error: 'Erro interno do servidor' }, 500);
     }
@@ -40,6 +54,36 @@ export function activityRoutes(reviewService: ReviewService): Hono<Env> {
     }
   });
 
+  // Issue #62: histórico de revisões de elegibilidade 60+ (trilha de auditoria).
+  router.get('/:id/eligibility-reviews', async (c) => {
+    try {
+      return c.json({ data: await reviewService.listEligibilityReviews(c.req.param('id')) });
+    } catch (err) {
+      if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof InvalidQueryError) return c.json({ error: err.message }, 400);
+      logger.error({ err, id: c.req.param('id') }, 'eligibility reviews list error');
+      return c.json({ error: 'Erro interno do servidor' }, 500);
+    }
+  });
+
+  // Issue #62: regista uma classificação fundamentada (não muda proposal_status).
+  router.post('/:id/eligibility-reviews', async (c) => {
+    const user = c.get('user');
+    let body: unknown;
+    try { body = await c.req.json(); } catch { return c.json({ error: 'Corpo JSON inválido' }, 400); }
+    try {
+      const created = await reviewService.submitEligibilityReview(c.req.param('id'), body, user);
+      return c.json({ data: created }, 201);
+    } catch (err) {
+      if (err instanceof ReviewValidationError) return c.json({ error: err.message, issues: err.issues }, 400);
+      if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof InvalidQueryError) return c.json({ error: err.message }, 400);
+      if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
+      logger.error({ err, id: c.req.param('id'), userId: user.id }, 'eligibility review create error');
+      return c.json({ error: 'Erro interno do servidor' }, 500);
+    }
+  });
+
   for (const action of ['approve', 'reject', 'promote'] as const) {
     router.patch(`/:id/${action}`, async (c) => {
       const user = c.get('user');
@@ -48,6 +92,8 @@ export function activityRoutes(reviewService: ReviewService): Hono<Env> {
         return c.json({ success: true, action });
       } catch (err) {
         if (err instanceof NotFoundError)  return c.json({ error: err.message }, 404);
+        // Issue #62: mesmo 403, mas com código, para a UI não o confundir com falta de papel.
+        if (err instanceof EligibilityBlockedError) return c.json({ error: err.message, code: err.code }, 403);
         if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
         logger.error({ err, id: c.req.param('id'), action, userId: user.id }, 'activity review error');
         return c.json({ error: 'Erro interno do servidor' }, 500);

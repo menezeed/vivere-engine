@@ -76,6 +76,18 @@ export interface IActivityStagingRepository {
     persistedRaw: PersistedRawActivityItem[],
     productKey: string,
   ): Promise<number>;
+  /**
+   * Idempotência entre execuções (04/12/2026): nº de linhas já em
+   * activities_staging do produto para cada source_item_id da fonte, em
+   * QUALQUER ingestion_run anterior. A chave de conflito da BD
+   * (raw_activity_item_id) é por execução, por isso não chega sozinha.
+   * Leitura completa ou erro (nunca corte silencioso).
+   */
+  stagedCountsBySourceItem(
+    sourceKey: string,
+    productKey: string,
+    sourceItemIds: readonly string[],
+  ): Promise<Map<string, number>>;
 }
 
 /** O conjunto completo de repositórios que o Orchestrator recebe. */

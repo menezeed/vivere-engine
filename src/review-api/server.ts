@@ -9,6 +9,31 @@ import { ReviewService } from './services/ReviewService.js';
 import { EntityResolutionService } from './services/EntityResolutionService.js';
 import { createApp } from './app.js';
 import { logger } from '../lib/logger.js';
+import { createJwtVerifier, resolveJwtEnvConfig, type JwtVerifier } from './middleware/jwtVerifier.js';
+import { resolveCatalogConfig } from './catalog/catalogConfig.js';
+import { PostgrestCatalogSource } from './catalog/PostgrestCatalogSource.js';
+import { FixtureCatalogSource } from './catalog/FixtureCatalogSource.js';
+import type { CatalogSource } from './catalog/catalogTypes.js';
+import { loadEligibilityIndex, isEligibilityExposed } from './eligibility/eligibilityAudit.js';
+import { EligibilityReviewRepository } from './repositories/EligibilityReviewRepository.js';
+import { isHumanReviewEnabled } from './eligibility/humanReview.js';
+
+// Issue #52 — catálogo de produção SÓ LEITURA. Desligado por omissão; uma
+// configuração inválida impede o arranque (falha fechada). Nunca regista chaves.
+function buildCatalogSource(): CatalogSource | undefined {
+  try {
+    const cfg = resolveCatalogConfig(process.env);
+    logger.info({ catalogMode: cfg.mode }, 'catálogo de produção: modo');
+    if (cfg.mode === 'fixture') return new FixtureCatalogSource();
+    if (cfg.mode === 'production-readonly') {
+      return new PostgrestCatalogSource({ baseUrl: cfg.baseUrl, publishableKey: cfg.publishableKey });
+    }
+    return undefined;
+  } catch (err) {
+    logger.error({ err: err instanceof Error ? err.message : 'erro desconhecido' }, 'catálogo: configuração inválida — a Review API não arranca');
+    process.exit(1);
+  }
+}
 
 const PORT     = Number(process.env.REVIEW_API_PORT ?? 3001);
 const NODE_ENV = process.env.NODE_ENV ?? 'development';
@@ -34,20 +59,49 @@ function resolveCorsOrigin(): string | string[] {
   return ['http://localhost:5173', 'http://localhost:3000', 'http://localhost:4173'];
 }
 
+// SEC-B — configuração JWT validada no arranque (como CORS_ORIGIN): sem
+// SUPABASE_URL https válido o processo não arranca.
+function buildJwtVerifier(): JwtVerifier {
+  try {
+    return createJwtVerifier(resolveJwtEnvConfig(process.env));
+  } catch (err) {
+    logger.error(
+      { err: err instanceof Error ? err.message : 'erro desconhecido' },
+      'SEC-B: configuração JWT inválida — a Review API não arranca',
+    );
+    process.exit(1);
+  }
+}
+
 async function buildApp(): Promise<Hono> {
-  const corsOrigin = resolveCorsOrigin();
-  const db         = getSupabaseClient();
+  const corsOrigin  = resolveCorsOrigin();
+  const db          = getSupabaseClient();
+  const jwtVerifier = buildJwtVerifier();
+
+  // Pré-aquecimento do JWKS: não bloqueia o arranque se falhar.
+  if (!(await jwtVerifier.warmUp())) {
+    logger.warn('SEC-B: JWKS indisponível no arranque — pedidos autenticados darão 401 até carregar');
+  }
 
   const venueRepo    = new VenueReviewRepository(db);
   const activityRepo = new ActivityReviewRepository(db);
   const runRepo      = new IngestionRunReadRepository(db);
   const statsRepo    = new StatsRepository(db);
   const erRepo       = new EntityResolutionReviewRepository(db);
-  const reviewService = new ReviewService(venueRepo, activityRepo);
+  // Issue #62: auditoria 60+ (ficheiro versionado). Dados inválidos → não arranca.
+  // Revisões humanas (0033): só com REVIEW_API_ELIGIBILITY_REVIEWS=on, depois de aplicar a migração.
+  const humanReviews = isHumanReviewEnabled(process.env);
+  const eligibility = {
+    index: loadEligibilityIndex(), expose: isEligibilityExposed(process.env),
+    ...(humanReviews ? { reviews: new EligibilityReviewRepository(db) } : {}),
+  };
+  logger.info({ exposed: eligibility.expose, humanReviews }, 'Elegibilidade 60+ carregada');
+  const reviewService = new ReviewService(venueRepo, activityRepo, eligibility);
   const erService     = new EntityResolutionService(erRepo);
 
   // Rotas, autenticação e autorização (SEC-A) vivem em app.ts.
-  return createApp({ corsOrigin, reviewService, erService, runRepo, statsRepo });
+  const catalogSource = buildCatalogSource();
+  return createApp({ corsOrigin, reviewService, erService, runRepo, statsRepo, jwtVerifier, catalogSource });
 }
 
 const app = await buildApp();
