@@ -7,7 +7,10 @@
  * Opções: --dry-run, --report=<caminho.json> (relatório sem dados pessoais),
  *         --staged-ids=<ficheiro> (só com --dry-run: source_item_ids já em
  *         activities_staging, um por linha ou separados por espaço, lidos à
- *         parte em só leitura; a simulação conta-os como "já existentes").
+ *         parte em só leitura; a simulação conta-os como "já existentes"),
+ *         --catalog=<ficheiro> (instantâneo só de leitura do catálogo
+ *         publicado: o relatório lista possíveis duplicados; não retém nada,
+ *         a decisão fica na revisão humana).
  *
  * Idempotência (04/12/2026): na escrita real, itens já em activities_staging
  * (mesma fonte + source_item_id + produto) são saltados pelo orquestrador;
@@ -31,6 +34,7 @@ import { applyGeographicGate } from '../src/pipeline/stages/01-geographic-gate';
 import { detectRecurrenceItems } from '../src/pipeline/stages/02-recurrence-detection';
 import { IngestionOrchestrator } from '../src/persistence/orchestration/IngestionOrchestrator';
 import { reposForRun } from '../src/persistence/orchestration/reposForRun';
+import { catalogDuplicateReport, candidateFromRawItem, parsePublishedSnapshot, publishedCatalogDuplicates } from '../src/review-api/eligibility/catalogDuplicates';
 
 /** Lista de source_item_ids (um por linha ou separados por espaço/vírgula). */
 export function parseStagedIds(text: string): Set<string> {
@@ -75,9 +79,15 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   const recurrence = detectRecurrenceItems(acts.items);
   const count = (xs: readonly { message: string }[]) => xs.reduce<Record<string, number>>((a, e) => ((a[e.message] = (a[e.message] ?? 0) + 1), a), {});
 
+  const catalogPath = argv.find((a) => a.startsWith('--catalog='))?.slice('--catalog='.length);
+  const catalogDuplicates = catalogPath
+    ? publishedCatalogDuplicates(recurrence.map(({ item, recurrence: r }) => candidateFromRawItem(item, r)), parsePublishedSnapshot(readFileSync(catalogPath, 'utf8'), catalogPath))
+    : null;
+
   const report = {
     generated_at: nowIso, today, dry_run: dryRun, source_key: cfg.source_key, product_key: cfg.product_key,
     venue_summary: venueSummary, activity_summary: activitySummary,
+    catalog_duplicates: catalogDuplicates === null ? 'não verificado (sem --catalog)' : catalogDuplicates.map(catalogDuplicateReport),
     venue_exclusions: count(venues.errors), activity_exclusions: count(acts.errors),
     venues: gated.map((g) => ({
       source_item_id: g.item.source_item_id, name: g.item.name, address: g.item.address,
