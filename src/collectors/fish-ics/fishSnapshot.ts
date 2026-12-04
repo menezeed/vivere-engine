@@ -346,7 +346,4 @@ export function planFromSnapshot(snapshot: PreviewSnapshot, today: string): Fish
 }
 
 /** Idempotência: o que já existe em staging (mesma fonte, mesmo source_item_id, mesmo produto) não volta a entrar. */
-export function splitByExisting(items: RawActivityItem[], existing: ReadonlySet<string>): { insert: RawActivityItem[]; skip: string[] } {
-  const insert = items.filter(i => !existing.has(i.source_item_id));
-  return { insert, skip: items.filter(i => existing.has(i.source_item_id)).map(i => i.source_item_id) };
-}
+export { splitByExisting } from '../../persistence/stagingState';

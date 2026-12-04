@@ -23,6 +23,14 @@ export interface IngestionSummary {
   rawItemsCollected: number;
   rawItemsPersisted: number;     // pode diferir de collected em caso de conflito de idempotência
   /**
+   * Itens recolhidos que JÁ estavam em activities_staging (mesma fonte,
+   * source_item_id e produto, de uma execução anterior): não são gravados
+   * de novo, e a linha existente (e a decisão humana) fica intacta.
+   * Só actividades; 0 em venues. Em dry-run só é calculado se forem
+   * dados os ids já existentes (knownStagedIds).
+   */
+  skippedExistingItems?: number;
+  /**
    * Entradas em errors[] do collector. Nas fontes WordPress de
    * actividades são posts DESCARTADOS (nenhum item gerado: narrativa
    * ambígua, sem programação extraível) — um item gerado sem data NÃO

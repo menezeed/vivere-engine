@@ -264,7 +264,16 @@ export class IngestionOrchestrator {
   async runActivityIngestion(
     collector: ActivityCollectorContract,
     sourceConfig: SourceConfigContract,
-    options: { dryRun?: boolean; sinceDays?: number } = {},
+    options: {
+      dryRun?: boolean;
+      sinceDays?: number;
+      /**
+       * Só dry-run: source_item_ids já em activities_staging (lidos à parte,
+       * só leitura), para a simulação contar o que seria saltado sem criar
+       * cliente Supabase. Fora de dry-run é ignorado: lê-se sempre da BD.
+       */
+      knownStagedIds?: ReadonlySet<string>;
+    } = {},
   ): Promise<IngestionSummary> {
     const dryRun = options.dryRun ?? false;
     const { source_key: sourceKey, product_key } = sourceConfig;
@@ -287,13 +296,44 @@ export class IngestionOrchestrator {
       // objecto de entrada (nada detectado).
       const detected = detectRecurrenceItems(collected.items);
 
-      const persistedRaw = dryRun
-        ? []
-        : await this.repos.rawActivityItem.insertBatch(detected.map((d) => d.item), runId!);
+      // Idempotência entre execuções (04/12/2026). A chave de conflito de
+      // raw_activity_items inclui o ingestion_run_id e a de activities_staging
+      // é o raw_activity_item_id, por isso uma execução nova criava uma linha
+      // nova em pending_review para cada item já existente. Agora um item com
+      // linha em activities_staging (mesma fonte + source_item_id + produto)
+      // é saltado: nem raw nem staging novos, e a linha existente (com a
+      // decisão humana, se houver) não é tocada. Mesma leitura da FiSH.
+      const ids = detected.map((d) => d.item.source_item_id);
+      const existing = dryRun
+        ? new Set(ids.filter((id) => options.knownStagedIds?.has(id)))
+        : new Set(
+            [...(await this.repos.activityStaging.stagedCountsBySourceItem(sourceKey, product_key, ids))]
+              .filter(([, n]) => n > 0)
+              .map(([id]) => id),
+          );
+      const toInsert = detected.filter((d) => !existing.has(d.item.source_item_id));
+      if (existing.size > 0) {
+        logger.info({ sourceKey, productKey: product_key, skippedExisting: existing.size }, 'itens já em activities_staging saltados (idempotência entre execuções)');
+      }
 
-      const stagedCount = dryRun
+      const persistedRaw = dryRun || toInsert.length === 0
+        ? []
+        : await this.repos.rawActivityItem.insertBatch(toInsert.map((d) => d.item), runId!);
+
+      const stagedCount = dryRun || toInsert.length === 0
         ? 0
-        : await this.repos.activityStaging.insertBatch(detected, persistedRaw, product_key);
+        : await this.repos.activityStaging.insertBatch(toInsert, persistedRaw, product_key);
+
+      // Verificação depois da escrita (como na FiSH): uma execução concorrente
+      // pode ter gravado o mesmo item entre a leitura e a escrita. Sem índice
+      // único na BD (migração, decisão do PO) isto detecta, não impede.
+      if (!dryRun && toInsert.length > 0) {
+        const after = await this.repos.activityStaging.stagedCountsBySourceItem(sourceKey, product_key, toInsert.map((d) => d.item.source_item_id));
+        const dup = [...after].filter(([, n]) => n > 1).map(([id]) => id);
+        if (dup.length > 0) {
+          throw new Error(`duplicados em activities_staging depois da escrita (execução concorrente?): ${dup.slice(0, 20).join(', ')}`);
+        }
+      }
 
       if (!dryRun && runId) {
         await this.repos.ingestionRun.finish(runId, {
@@ -307,6 +347,7 @@ export class IngestionOrchestrator {
         dryRun,
         rawItemsCollected: collected.items.length,
         rawItemsPersisted: persistedRaw.length,
+        skippedExistingItems: existing.size,
         rawItemsErrored: collected.errors.length,
         rawItemsErroredByReason: countErrorsByReason(collected.errors),
         stagedItems: stagedCount,

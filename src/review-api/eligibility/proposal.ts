@@ -137,7 +137,7 @@ export interface CrossSourceDuplicate {
   similarity: number;
 }
 
-function tokens(s: string): Set<string> {
+export function tokens(s: string): Set<string> {
   const STOP = new Set(['the', 'and', 'for', 'a', 'of', 'in', 'at', 'with', 'to', 'group', 'club']);
   return new Set(normalizeVenueName(s).replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(t => t.length > 2 && !STOP.has(t)));
 }

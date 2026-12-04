@@ -76,6 +76,9 @@ export function memoryRepos(runIds?: () => string): { repos: IRepositorySet; sto
         }
         return n;
       },
+      // Linhas já em staging por source_item_id, em qualquer execução (produto único nestes testes).
+      stagedCountsBySourceItem: async (sourceKey, _product, ids) =>
+        new Map(ids.map((id) => [id, [...store.staged.values()].filter((i) => i.source_key === sourceKey && i.source_item_id === id).length])),
     },
   };
   return { repos, store };

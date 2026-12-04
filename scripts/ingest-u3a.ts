@@ -4,7 +4,17 @@
  *   npx tsx scripts/ingest-u3a.ts --dry-run          # sem cliente Supabase; lê a fonte e o postcodes.io
  *   npx tsx --env-file=<ficheiro fora do repo> scripts/ingest-u3a.ts   # grava em staging (envGuard)
  *
- * Opções: --dry-run, --report=<caminho.json> (relatório sem dados pessoais).
+ * Opções: --dry-run, --report=<caminho.json> (relatório sem dados pessoais),
+ *         --staged-ids=<ficheiro> (só com --dry-run: source_item_ids já em
+ *         activities_staging, um por linha ou separados por espaço, lidos à
+ *         parte em só leitura; a simulação conta-os como "já existentes"),
+ *         --catalog=<ficheiro> (instantâneo só de leitura do catálogo
+ *         publicado: o relatório lista possíveis duplicados; não retém nada,
+ *         a decisão fica na revisão humana).
+ *
+ * Idempotência (04/12/2026): na escrita real, itens já em activities_staging
+ * (mesma fonte + source_item_id + produto) são saltados pelo orquestrador;
+ * as linhas existentes e as decisões humanas não são tocadas.
  *
  * Ordem: venues (u3a_venue → postcodes.io → filtro → gate) e depois
  * actividades (eventos futuros + grupos activos). Nunca publica: a
@@ -12,7 +22,7 @@
  * O modo real usa RepositoryFactory.forSupabase(), que passa pelo envGuard
  * (produção recusada).
  */
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { U3aApiClient } from '../src/collectors/u3a-siteworks/U3aApiClient';
 import { U3aSiteWorksCollector } from '../src/collectors/u3a-siteworks/U3aSiteWorksCollector';
@@ -24,6 +34,12 @@ import { applyGeographicGate } from '../src/pipeline/stages/01-geographic-gate';
 import { detectRecurrenceItems } from '../src/pipeline/stages/02-recurrence-detection';
 import { IngestionOrchestrator } from '../src/persistence/orchestration/IngestionOrchestrator';
 import { reposForRun } from '../src/persistence/orchestration/reposForRun';
+import { catalogDuplicateReport, candidateFromRawItem, parsePublishedSnapshot, publishedCatalogDuplicates } from '../src/review-api/eligibility/catalogDuplicates';
+
+/** Lista de source_item_ids (um por linha ou separados por espaço/vírgula). */
+export function parseStagedIds(text: string): Set<string> {
+  return new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter((s) => /^[a-z]+:[\w.-]+$/i.test(s)));
+}
 
 /** Data local (YYYY-MM-DD) num fuso IANA. */
 export function localDate(iso: string, timeZone: string): string {
@@ -33,6 +49,9 @@ export function localDate(iso: string, timeZone: string): string {
 export async function main(argv: readonly string[] = process.argv): Promise<void> {
   const dryRun = argv.includes('--dry-run');
   const reportPath = argv.find((a) => a.startsWith('--report='))?.slice('--report='.length);
+  const stagedIdsPath = argv.find((a) => a.startsWith('--staged-ids='))?.slice('--staged-ids='.length);
+  if (stagedIdsPath && !dryRun) throw new Error('--staged-ids só é aceite com --dry-run (na escrita real o estado é lido da BD)');
+  const knownStagedIds = stagedIdsPath ? parseStagedIds(readFileSync(stagedIdsPath, 'utf8')) : undefined;
   const cfg = U3A_RICHMOND_CONFIG;
   const nowIso = new Date().toISOString();
   const today = localDate(nowIso, cfg.timezone);
@@ -51,7 +70,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   console.log(`\n=== u3a Richmond — ${dryRun ? 'DRY-RUN (sem escrita)' : 'ESCRITA EM STAGING'} — produto ${cfg.product_key}, hoje ${today} (${cfg.timezone}) ===`);
 
   const venueSummary = await orchestrator.runVenueIngestion(collector.venueCollector(), cfg, VIVERE_60_PLUS_UK_TEST_VENUE_FILTER_RULES, { dryRun });
-  const activitySummary = await orchestrator.runActivityIngestion(collector.activityCollector(), cfg, { dryRun });
+  const activitySummary = await orchestrator.runActivityIngestion(collector.activityCollector(), cfg, { dryRun, knownStagedIds });
 
   // Relatório (dados já sanitizados pelo collector; re-lidos da cache, sem novos pedidos).
   const venues = await collector.collectVenues();
@@ -60,9 +79,15 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   const recurrence = detectRecurrenceItems(acts.items);
   const count = (xs: readonly { message: string }[]) => xs.reduce<Record<string, number>>((a, e) => ((a[e.message] = (a[e.message] ?? 0) + 1), a), {});
 
+  const catalogPath = argv.find((a) => a.startsWith('--catalog='))?.slice('--catalog='.length);
+  const catalogDuplicates = catalogPath
+    ? publishedCatalogDuplicates(recurrence.map(({ item, recurrence: r }) => candidateFromRawItem(item, r)), parsePublishedSnapshot(readFileSync(catalogPath, 'utf8'), catalogPath))
+    : null;
+
   const report = {
     generated_at: nowIso, today, dry_run: dryRun, source_key: cfg.source_key, product_key: cfg.product_key,
     venue_summary: venueSummary, activity_summary: activitySummary,
+    catalog_duplicates: catalogDuplicates === null ? 'não verificado (sem --catalog)' : catalogDuplicates.map(catalogDuplicateReport),
     venue_exclusions: count(venues.errors), activity_exclusions: count(acts.errors),
     venues: gated.map((g) => ({
       source_item_id: g.item.source_item_id, name: g.item.name, address: g.item.address,
@@ -79,7 +104,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   };
 
   console.log(`Venues:      recolhidos ${venueSummary.rawItemsCollected}, persistidos ${venueSummary.rawItemsPersisted}, staged ${venueSummary.stagedItems}, fora da região ${venueSummary.geoExcludedItems}, excluídos ${venueSummary.rawItemsErrored} ${JSON.stringify(report.venue_exclusions)}`);
-  console.log(`Actividades: recolhidas ${activitySummary.rawItemsCollected}, persistidas ${activitySummary.rawItemsPersisted}, staged ${activitySummary.stagedItems}, excluídas ${activitySummary.rawItemsErrored} ${JSON.stringify(report.activity_exclusions)}`);
+  console.log(`Actividades: recolhidas ${activitySummary.rawItemsCollected}, persistidas ${activitySummary.rawItemsPersisted}, staged ${activitySummary.stagedItems}, já em staging (saltadas) ${activitySummary.skippedExistingItems ?? 0}${dryRun && !knownStagedIds ? ' [sem --staged-ids: não verificado]' : ''}, excluídas ${activitySummary.rawItemsErrored} ${JSON.stringify(report.activity_exclusions)}`);
   if (reportPath) {
     writeFileSync(reportPath, JSON.stringify(report, null, 2));
     console.log(`Relatório: ${reportPath}`);

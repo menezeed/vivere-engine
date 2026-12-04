@@ -8,13 +8,27 @@
       "name": "Hampton & Hampton Hill Voluntary Care (Greenwood Community Centre)",
       "site": "https://greenwoodcommunity.org.uk/",
       "organisation_evidence": "A H&HHVC descreve-se \"with a particular focus on older people and adults who may be experiencing loneliness\" (página community-services, 26/11/2026).",
-      "terms_note": "robots.txt sem restrições; sem página de termos de reutilização (26/11/2026)."
+      "terms_note": "robots.txt sem restrições; sem página de termos de reutilização (26/11/2026).",
+      "reuse_basis": "no_restriction_found",
+      "terms_checked_at": "2026-11-26"
     },
     "richmond_good_neighbours": {
       "name": "Richmond Good Neighbours",
       "site": "https://www.richmondgoodneighbours.org.uk/",
       "organisation_evidence": "A organização descreve-se como \"Supporting elderly and housebound people\" (página inicial, 26/11/2026).",
-      "terms_note": "robots.txt permite tudo; sem termos de reutilização; só rodapé \"© Richmond Good Neighbours\" (26/11/2026)."
+      "terms_note": "robots.txt permite tudo; sem termos de reutilização; só rodapé \"© Richmond Good Neighbours\" (26/11/2026).",
+      "reuse_basis": "no_restriction_found",
+      "terms_checked_at": "2026-11-26"
+    },
+    "age_uk_richmond": {
+      "name": "Age UK Richmond upon Thames",
+      "site": "https://www.ageuk.org.uk/richmonduponthames/",
+      "organisation_evidence": "A organização diz que existe para \"empower and connect older people across the London Borough of Richmond upon Thames\" (página inicial, 04/12/2026).",
+      "terms_note": "robots.txt (www.ageuk.org.uk) permite /richmonduponthames/ (04/12/2026). Termos, cl. 5: \"Unauthorised use of the material including reproduction, storage, modification, distribution or publication without the prior written consent of AGE UK RICHMOND UPON THAMES [...] is prohibited\"; cl. 1 e 16: o uso do site implica aceitação. Sem feed, ICS, JSON-LD nem API (04/12/2026). A orientação da British Library recebida pelo PO trata de direitos sobre factos; não afasta a cl. 5 (contratual), que é decisão jurídica do PO.",
+      "reuse_basis": "blocked_terms",
+      "reuse_reference": null,
+      "terms_url": "https://www.ageuk.org.uk/richmonduponthames/terms-and-conditions/",
+      "terms_checked_at": "2026-12-04"
     }
   },
   "items": [

@@ -67,3 +67,21 @@ describe('fishStagingState', () => {
     expect(calls.some(c => c[0] === 'sources')).toBe(false);
   });
 });
+
+describe('stagedCountsBySeries em blocos (04/12/2026, usado também pelo orquestrador)', () => {
+  it('mais de ID_CHUNK ids → várias leituras, contagens juntas, ids repetidos lidos uma vez', async () => {
+    const { ID_CHUNK } = await import('../fishStagingState');
+    const ids = Array.from({ length: ID_CHUNK + 33 }, (_, i) => `group:${i}`);
+    const { db, calls } = fakeDb({
+      raw_activity_items: [{ id: 'r1', source_item_id: 'group:0' }, { id: 'r2', source_item_id: `group:${ID_CHUNK + 1}` }],
+      activities_staging: [{ raw_activity_item_id: 'r1' }, { raw_activity_item_id: 'r2' }],
+    });
+    const c = await stagedCountsBySeries(db, 'u3a_richmond', 'uk', [...ids, 'group:0']);
+    const inCalls = calls.filter(x => x[0] === 'raw_activity_items' && x[1] === 'in');
+    expect(inCalls).toHaveLength(2);
+    expect((inCalls[0]![3] as string[]).length).toBe(ID_CHUNK);
+    expect((inCalls[1]![3] as string[]).length).toBe(33);
+    expect(c.size).toBe(ID_CHUNK + 33);
+    expect(c.get('group:5')).toBe(0);
+  });
+});

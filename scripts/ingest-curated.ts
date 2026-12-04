@@ -12,6 +12,9 @@
  *   - envGuard (staging); a FK de ingestion_runs garante que a fonte existe;
  *   - uma ingestion_run por fonte; salta séries já em staging (idempotente);
  *   - depois da escrita, uma série duplicada faz falhar;
+ *   - --catalog=<ficheiro> (instantâneo só de leitura do catálogo publicado):
+ *     séries que duplicam o catálogo ficam fora da inserção, salvo
+ *     --incluir-duplicados-catalogo (decisão humana);
  *   - tudo em pending_review; nunca aprova, promove nem publica.
  *   - Nunca lê public.sources (o service_role não tem privilégios aí, 0019).
  */
@@ -21,6 +24,12 @@ import { parseCuratedDataset, planFromCurated } from '../src/collectors/curated/
 import { splitByExisting } from '../src/collectors/fish-ics/fishSnapshot';
 import { assertNoRunningRun, stagedCountsBySeries } from '../src/collectors/fish-ics/fishStagingState';
 import { crossSourceDuplicates } from '../src/review-api/eligibility/proposal';
+import { gateCatalogDuplicates, catalogDuplicateReport, parsePublishedSnapshot, type PublishedActivityRef } from '../src/review-api/eligibility/catalogDuplicates';
+
+/** --catalog=<ficheiro>: instantâneo SÓ DE LEITURA do catálogo publicado (CSV do inventário ou JSON da Review API /catalog). */
+function loadCatalog(path: string | undefined): PublishedActivityRef[] | null {
+  return path ? parsePublishedSnapshot(readFileSync(path, 'utf8'), path) : null;
+}
 import type { RawActivityItem } from '../src/types/RawActivityItem';
 import type { SourceConfigContract } from '../src/persistence/types/collectorContracts';
 
@@ -55,6 +64,9 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   const perSource: Record<string, unknown> = {};
   const duplicatedInStaging: string[] = [];
   let written = 0;
+  const catalog = loadCatalog(arg(argv, 'catalog'));
+  const includeCatalogDuplicates = argv.includes('--incluir-duplicados-catalogo');
+  const catalogHeld: unknown[] = [];
 
   for (const [sourceKey, items] of plan.bySource) {
     const planned = items.map(i => i.source_item_id);
@@ -64,7 +76,10 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
       const before = await stagedCountsBySeries(db, sourceKey, ds.product, planned);
       existing = new Set([...before].filter(([, n]) => n > 0).map(([id]) => id));
     }
-    const { insert, skip } = splitByExisting(items, existing);
+    const { insert: notStaged, skip } = splitByExisting(items, existing);
+    const gate = gateCatalogDuplicates(notStaged, catalog, { includeDuplicates: includeCatalogDuplicates });
+    const insert = gate.insert;
+    catalogHeld.push(...gate.held);
     let summary: unknown = null;
     if (db && insert.length > 0) {
       const { reposForRun } = await import('../src/persistence/orchestration/reposForRun');
@@ -96,6 +111,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
 
   const all = [...plan.bySource.values()].flat();
   const duplicates = crossSourceDuplicates(all.map(i => ({ title: i.title, source_key: i.source_key, source_item_id: i.source_item_id })), existingTitles(), 0.5);
+  const catalogDuplicates = gateCatalogDuplicates(all, catalog, { includeDuplicates: true }).duplicates;
   const byClass = plan.proposals.reduce<Record<string, number>>((m, p) => (m[p.classification] = (m[p.classification] ?? 0) + 1, m), {});
 
   const report = {
@@ -107,6 +123,9 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
     dataset: { verificado_em: ds.verified_at, itens: ds.items.length, excluidos_na_curadoria: ds.excluded, pedidos_http_nesta_execucao: 0 },
     produto: ds.product,
     proposta_elegibilidade: byClass,
+    catalogo_publicado: catalog === null ? 'não verificado (sem --catalog)' : { ficheiro: arg(argv, 'catalog'), linhas: catalog.length, acesso: 'instantâneo local, só leitura' },
+    duplicados_catalogo_publicado: catalogDuplicates.map(catalogDuplicateReport),
+    retidas_por_duplicar_catalogo: catalogHeld,
     possiveis_duplicados: duplicates.map(d => ({ novo: `${d.candidate.source_key}: ${d.candidate.title}`, existente: `${d.existing.source_key}: ${d.existing.title}`, motivo: d.reason, semelhanca: Number(d.similarity.toFixed(2)) })),
     fora_da_insercao: plan.held,
     por_fonte: perSource,
