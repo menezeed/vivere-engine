@@ -82,3 +82,43 @@ export async function stagedCountsBySeries(
 export function splitByExisting<T extends Pick<RawActivityItem, 'source_item_id'>>(items: readonly T[], existing: ReadonlySet<string>): { insert: T[]; skip: string[] } {
   return { insert: items.filter(i => !existing.has(i.source_item_id)), skip: items.filter(i => existing.has(i.source_item_id)).map(i => i.source_item_id) };
 }
+
+/**
+ * Estado actual de activities_staging de um produto, por fonte (04/12/2026):
+ * SÓ LEITURA, paginado, com contagem exacta. Serve o relatório da execução
+ * semanal (pending_review por fonte) e gera o instantâneo para a simulação
+ * da semana seguinte (stagingSnapshot.ts).
+ */
+export async function stagingRowsForProduct(
+  db: SupabaseClient, productKey: string,
+): Promise<Array<{ source_key: string; source_item_id: string; proposal_status: string }>> {
+  const staged: Array<{ raw_activity_item_id: string; proposal_status: string }> = [];
+  for (let from = 0; ; from += READ_LIMIT) {
+    const r = await db.schema('staging').from('activities_staging').select('raw_activity_item_id, proposal_status', { count: 'exact' })
+      .eq('product_key', productKey).order('raw_activity_item_id').range(from, from + READ_LIMIT - 1);
+    if (r.error) throw new Error(`leitura de activities_staging: ${r.error.message}`);
+    if (typeof r.count !== 'number') throw new Error('RECUSA: activities_staging sem contagem exacta — leitura não verificável');
+    const page = (r.data ?? []) as Array<{ raw_activity_item_id: string; proposal_status: string }>;
+    staged.push(...page);
+    if (page.length === 0 || staged.length >= r.count) {
+      if (staged.length !== r.count) throw new Error(`RECUSA: leitura incompleta de activities_staging (${staged.length} de ${r.count})`);
+      break;
+    }
+  }
+  const rawIds = [...new Set(staged.map(s => s.raw_activity_item_id))];
+  const rawById = new Map<string, { source_key: string; source_item_id: string }>();
+  for (let i = 0; i < rawIds.length; i += ID_CHUNK) {
+    const chunk = rawIds.slice(i, i + ID_CHUNK);
+    const raw = await db.schema('staging').from('raw_activity_items').select('id, source_key, source_item_id', { count: 'exact' })
+      .in('id', chunk).limit(READ_LIMIT);
+    if (raw.error) throw new Error(`leitura de raw_activity_items: ${raw.error.message}`);
+    const rows = (raw.data ?? []) as Array<{ id: string; source_key: string; source_item_id: string }>;
+    assertComplete('raw_activity_items', raw.count, rows.length);
+    for (const r of rows) rawById.set(r.id, { source_key: r.source_key, source_item_id: r.source_item_id });
+  }
+  return staged.map(s => {
+    const raw = rawById.get(s.raw_activity_item_id);
+    if (!raw) throw new Error('RECUSA: activities_staging aponta para raw_activity_items em falta');
+    return { ...raw, proposal_status: s.proposal_status };
+  });
+}

@@ -1,0 +1,47 @@
+/**
+ * Execução semanal de Richmond: só staging, simulação por omissão, recusas
+ * e argumentos de cada passo. Não corre os passos (sem rede, sem BD).
+ */
+import { describe, it, expect } from 'vitest';
+import { resolve } from 'node:path';
+import { parseWeeklyArgs, stepArgs } from '../run-richmond-weekly';
+
+const argv = (...a: string[]) => ['node', 'run-richmond-weekly.ts', ...a];
+
+describe('parseWeeklyArgs', () => {
+  it('por omissão é simulação; caminhos ficam absolutos', () => {
+    const o = parseWeeklyArgs(argv('--out=saida', '--staging-snapshot=snap.csv'));
+    expect(o).toMatchObject({ apply: false, out: resolve('saida'), stagingSnapshot: resolve('snap.csv') });
+  });
+
+  it('recusa: sem --out, --apply sem --confirm=staging, snapshot na escrita, opção desconhecida', () => {
+    expect(() => parseWeeklyArgs(argv())).toThrow(/--out/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--apply'))).toThrow(/--confirm=staging/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--apply', '--confirm=production'))).toThrow(/--confirm=staging/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--apply', '--confirm=staging', '--staging-snapshot=s.csv'))).toThrow(/só em simulação/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--publish'))).toThrow(/opção desconhecida/);
+  });
+});
+
+describe('stepArgs', () => {
+  it('simulação: u3a em --dry-run; FiSH e curadoria sem --apply; snapshot e catálogo passados a todos', () => {
+    const a = stepArgs(parseWeeklyArgs(argv('--out=o', '--staging-snapshot=s.csv', '--catalog=c.csv', '--today=2026-12-07')));
+    expect(a.u3a).toContain('--dry-run');
+    for (const k of ['u3a', 'fish', 'curadoria'] as const) {
+      expect(a[k]).toContain(`--staging-snapshot=${resolve('s.csv')}`);
+      expect(a[k]).toContain(`--catalog=${resolve('c.csv')}`);
+      expect(a[k]).not.toContain('--apply');
+    }
+    expect(a.fish[0]).toBe(`--snapshot=${resolve('o', 'fish-preview.json')}`);
+    expect(a['fish-preview']).toContain('--today=2026-12-07');
+  });
+
+  it('escrita: --apply --confirm=staging na FiSH e na curadoria; u3a sem --dry-run; nunca snapshot', () => {
+    const a = stepArgs(parseWeeklyArgs(argv('--out=o', '--apply', '--confirm=staging')));
+    expect(a.u3a).not.toContain('--dry-run');
+    expect(a.fish).toEqual(expect.arrayContaining(['--apply', '--confirm=staging']));
+    expect(a.curadoria).toEqual(expect.arrayContaining(['--apply', '--confirm=staging']));
+    expect([...a.u3a, ...a.fish, ...a.curadoria].some((x) => x.startsWith('--staging-snapshot'))).toBe(false);
+    expect([...a.u3a, ...a.fish, ...a.curadoria].some((x) => /publish|approve|promote/i.test(x))).toBe(false);
+  });
+});

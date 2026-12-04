@@ -15,11 +15,14 @@
  *   - --catalog=<ficheiro> (instantâneo só de leitura do catálogo publicado):
  *     séries que duplicam o catálogo ficam fora da inserção, salvo
  *     --incluir-duplicados-catalogo (decisão humana);
+ *   - --staging-snapshot=<csv> (SÓ em dry-run): instantâneo só de leitura do
+ *     staging; a simulação salta as séries que já lá estão;
  *   - tudo em pending_review; nunca aprova, promove nem publica.
  *   - Nunca lê public.sources (o service_role não tem privilégios aí, 0019).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { parseStagingSnapshot, stagedIdsForSource } from '../src/persistence/stagingSnapshot';
 import { parseCuratedDataset, planFromCurated } from '../src/collectors/curated/curatedDataset';
 import { splitByExisting } from '../src/collectors/fish-ics/fishSnapshot';
 import { assertNoRunningRun, stagedCountsBySeries } from '../src/collectors/fish-ics/fishStagingState';
@@ -55,6 +58,8 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   if (apply && arg(argv, 'confirm') !== 'staging') throw new Error('RECUSA: --apply exige --confirm=staging');
   const today = arg(argv, 'today') ?? londonToday();
   const reportPath = arg(argv, 'report');
+  const stagingSnapshotPath = arg(argv, 'staging-snapshot');
+  if (stagingSnapshotPath && apply) throw new Error('RECUSA: --staging-snapshot só é aceite em dry-run (na escrita o estado é lido da BD)');
   const datasetPath = arg(argv, 'dataset') ?? fileURLToPath(DATASET_URL);
 
   const ds = parseCuratedDataset(JSON.parse(readFileSync(datasetPath, 'utf8')));
@@ -67,10 +72,11 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   const catalog = loadCatalog(arg(argv, 'catalog'));
   const includeCatalogDuplicates = argv.includes('--incluir-duplicados-catalogo');
   const catalogHeld: unknown[] = [];
+  const stagingSnapshot = stagingSnapshotPath ? parseStagingSnapshot(readFileSync(stagingSnapshotPath, 'utf8')) : null;
 
   for (const [sourceKey, items] of plan.bySource) {
     const planned = items.map(i => i.source_item_id);
-    let existing = new Set<string>();
+    let existing = stagingSnapshot ? stagedIdsForSource(stagingSnapshot, sourceKey) : new Set<string>();
     if (db) {
       await assertNoRunningRun(db, sourceKey);
       const before = await stagedCountsBySeries(db, sourceKey, ds.product, planned);
@@ -123,6 +129,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
     dataset: { verificado_em: ds.verified_at, itens: ds.items.length, excluidos_na_curadoria: ds.excluded, pedidos_http_nesta_execucao: 0 },
     produto: ds.product,
     proposta_elegibilidade: byClass,
+    estado_staging: db ? 'lido da BD' : stagingSnapshotPath ? `instantâneo ${stagingSnapshotPath}` : 'não verificado (dry-run sem --staging-snapshot)',
     catalogo_publicado: catalog === null ? 'não verificado (sem --catalog)' : { ficheiro: arg(argv, 'catalog'), linhas: catalog.length, acesso: 'instantâneo local, só leitura' },
     duplicados_catalogo_publicado: catalogDuplicates.map(catalogDuplicateReport),
     retidas_por_duplicar_catalogo: catalogHeld,
