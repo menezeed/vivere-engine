@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseCuratedDataset, planFromCurated, occurrencesFor, recurrenceHint, type CuratedDataset } from '../curatedDataset';
+import { parseCuratedDataset, planFromCurated, occurrencesFor, recurrenceHint, factualDescription, type CuratedDataset, type CuratedItem } from '../curatedDataset';
 import { main } from '../../../../scripts/ingest-curated';
 
 const REAL = JSON.parse(readFileSync(new URL('../richmond-curated-60plus.v1.json', import.meta.url), 'utf8')) as CuratedDataset;
@@ -27,9 +27,48 @@ describe('parseCuratedDataset', () => {
     ['id repetido', (d: CuratedDataset) => { d.items[1]!.id = d.items[0]!.id; d.items[1]!.source = d.items[0]!.source; }, /repetido/],
     ['organização desconhecida', (d: CuratedDataset) => { d.items[0]!.source = 'nope_org'; }, /desconhecida/],
     ['produto errado', (d: CuratedDataset) => { d.product = 'vivere-60-mais'; }, /produto/],
+    ['organização sem reuse_basis', (d: CuratedDataset) => { delete (d.organisations['greenwood_hhhvc'] as Partial<CuratedDataset['organisations'][string]>).reuse_basis; }, /reuse_basis/],
+    ['consentimento sem referência', (d: CuratedDataset) => { d.organisations['age_uk_richmond']!.reuse_basis = 'written_consent'; }, /reuse_reference/],
+    ['decisão do PO sem referência', (d: CuratedDataset) => { d.organisations['age_uk_richmond']!.reuse_basis = 'po_legal_decision'; d.organisations['age_uk_richmond']!.reuse_reference = ' '; }, /reuse_reference/],
   ])('%s → recusa', (_n, mutate, err) => {
     const d = clone(); mutate(d);
     expect(() => parseCuratedDataset(d)).toThrow(err);
+  });
+});
+
+describe('Age UK Richmond: base legal da reutilização (04/12/2026)', () => {
+  const ageUkItem = (): CuratedItem => ({
+    source: 'age_uk_richmond', id: 'series:exemplo-sintetico:tue:1000', title: 'Exemplo sintético (não é um registo Age UK)',
+    schedule: { type: 'weekly', days: ['tue'], start: '10:00', end: '11:00' },
+    venue: { name: 'Local sintético', address: null, postcode: 'TW12 3RN' },
+    cost_text: null, booking: 'drop_in', audience_snippets: [], explicit_60plus_quote: null, organised_by_org: true,
+    url: 'https://www.ageuk.org.uk/richmonduponthames/activities-and-events/',
+  });
+
+  it('o dataset regista a Age UK como blocked_terms, com a cláusula e o URL dos termos, e sem itens', () => {
+    const org = REAL.organisations['age_uk_richmond']!;
+    expect(org.reuse_basis).toBe('blocked_terms');
+    expect(org.terms_url).toBe('https://www.ageuk.org.uk/richmonduponthames/terms-and-conditions/');
+    expect(org.terms_note).toMatch(/cl. 5: "Unauthorised use of the material including reproduction, storage/);
+    expect(REAL.items.some((i) => i.source === 'age_uk_richmond')).toBe(false);
+  });
+
+  it('um item da Age UK é RECUSADO enquanto blocked_terms (nunca chega ao plano nem a pending_review)', () => {
+    const d = clone(); d.items.push(ageUkItem());
+    expect(() => parseCuratedDataset(d)).toThrow(/RECUSA.*Age UK Richmond.*terms-and-conditions/);
+  });
+
+  it('com consentimento escrito registado (reuse_reference), o mesmo item é aceite e entra só como facto', () => {
+    const d = clone(); d.items.push(ageUkItem());
+    d.organisations['age_uk_richmond']!.reuse_basis = 'written_consent';
+    d.organisations['age_uk_richmond']!.reuse_reference = 'teste: e-mail sintético de consentimento';
+    const plan = planFromCurated(parseCuratedDataset(d), '2026-12-04');
+    const item = plan.bySource.get('age_uk_richmond')![0]!;
+    expect(item.description).toBe("Organised by Age UK Richmond upon Thames. Every Tuesday, 10:00–11:00 at Local sintético (TW12 3RN). Cost not stated by the organiser. Drop-in, no booking needed. Check the organiser's page for changes.");
+    expect(item.image_url).toBeNull();
+    expect(item.contact_email).toBeNull();
+    expect(item.contact_phone).toBeNull();
+    expect(item.external_url).toBe('https://www.ageuk.org.uk/richmonduponthames/activities-and-events/');
   });
 });
 
@@ -68,9 +107,11 @@ describe('planFromCurated (dataset real)', () => {
     expect(p.proposals.every(x => x.confidence !== 'high')).toBe(true);
     expect(p.proposals.every(x => x.human_review_notes.some(n => /Curadoria manual/.test(n)))).toBe(true);
   });
-  it('privacidade: sem descrição nem contactos; recorrência declarada', () => {
+  it('privacidade: descrição própria só com factos (sem texto da fonte), sem contactos; recorrência declarada', () => {
     for (const i of all) {
-      expect(i.description).toBeNull();
+      const src = REAL.items.find((x) => x.id === i.source_item_id)!;
+      expect(i.description).toBe(factualDescription(src, REAL.organisations[src.source]!.name));
+      for (const snippet of [...src.audience_snippets, src.explicit_60plus_quote].filter(Boolean)) expect(i.description).not.toContain(snippet);
       expect(i.contact_email).toBeNull();
       expect(i.contact_phone).toBeNull();
       expect(i.recurrence_text_hint).toMatch(/^(Every|Second)/);

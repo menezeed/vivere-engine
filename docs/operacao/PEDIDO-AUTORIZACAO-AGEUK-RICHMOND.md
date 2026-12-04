@@ -1,5 +1,7 @@
 # Pedido de autorização à Age UK Richmond upon Thames (rascunho)
 
+**Reverificado a 04/12/2026:** a cl. 5 dos termos mantém-se igual e o robots.txt permite `/richmonduponthames/`. Não há feed nem API. A orientação da British Library recebida pelo PO trata dos factos em direito de autor e não afasta a cl. 5 (contratual). O dataset de curadoria regista a Age UK como `blocked_terms`; com a resposta, mudar para `written_consent` e preencher `reuse_reference`. Ver `ESTABILIZACAO-RICHMOND-2026-12-04.md` §3.
+
 **Estado:** rascunho para o PO. **Não foi enviado.** Nenhuma recolha da Age UK foi feita depois da investigação de 26/11/2026, e nenhuma é feita até haver resposta escrita.
 
 ## Porquê

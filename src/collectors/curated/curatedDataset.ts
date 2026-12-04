@@ -38,7 +38,30 @@ export interface CuratedItem {
   hold_reason?: string | null;
 }
 
-export interface CuratedOrganisation { name: string; site: string; organisation_evidence: string; terms_note: string }
+/**
+ * Base legal da reutilização dos factos de cada organização (04/12/2026).
+ * - no_restriction_found: robots.txt e termos lidos, sem restrição de reutilização;
+ * - written_consent: consentimento escrito da organização (reuse_reference obrigatório);
+ * - po_legal_decision: decisão jurídica registada do PO (reuse_reference obrigatório);
+ * - blocked_terms: os termos proíbem a reutilização sem consentimento; NENHUM item é aceite.
+ * A curadoria guarda só factos (título, dia, hora, local, custo, inscrição, URL) e
+ * uma descrição própria gerada a partir deles; nunca texto, imagens ou contactos da fonte.
+ */
+export type ReuseBasis = 'no_restriction_found' | 'written_consent' | 'po_legal_decision' | 'blocked_terms';
+export const REUSE_BASES: readonly ReuseBasis[] = ['no_restriction_found', 'written_consent', 'po_legal_decision', 'blocked_terms'];
+
+export interface CuratedOrganisation {
+  name: string;
+  site: string;
+  organisation_evidence: string;
+  terms_note: string;
+  reuse_basis: ReuseBasis;
+  /** Obrigatório com written_consent / po_legal_decision: documento ou registo que o prova. */
+  reuse_reference?: string | null;
+  terms_url?: string | null;
+  /** Data em que robots.txt e termos foram lidos (YYYY-MM-DD). */
+  terms_checked_at?: string | null;
+}
 
 export interface CuratedDataset {
   schema_version: 1;
@@ -66,12 +89,19 @@ export function parseCuratedDataset(json: unknown): CuratedDataset {
   for (const [k, o] of Object.entries(d.organisations)) {
     if (!SOURCE_KEY.test(k)) throw new Error(`curadoria: source_key inválida (${k})`);
     if (!o.site?.startsWith('https://') || !o.organisation_evidence) throw new Error(`curadoria: organização incompleta (${k})`);
+    if (!REUSE_BASES.includes(o.reuse_basis)) throw new Error(`curadoria: reuse_basis em falta ou inválida (${k})`);
+    if ((o.reuse_basis === 'written_consent' || o.reuse_basis === 'po_legal_decision') && !o.reuse_reference?.trim()) {
+      throw new Error(`curadoria: ${k} com reuse_basis ${o.reuse_basis} exige reuse_reference (documento que o prova)`);
+    }
   }
   const ids = new Set<string>();
   for (const it of d.items) {
     const w = `curadoria: ${it.id}`;
     const org = d.organisations[it.source];
     if (!org) throw new Error(`${w}: organização desconhecida`);
+    if (org.reuse_basis === 'blocked_terms') {
+      throw new Error(`${w}: RECUSA — os termos de ${org.name} proíbem a reutilização sem consentimento (${org.terms_url ?? org.site}). Registar reuse_basis written_consent ou po_legal_decision, com reuse_reference, antes de incluir itens.`);
+    }
     if (!ITEM_ID.test(it.id) || ids.has(`${it.source}|${it.id}`)) throw new Error(`${w}: id inválido ou repetido`);
     ids.add(`${it.source}|${it.id}`);
     if (!it.title?.trim()) throw new Error(`${w}: título vazio`);
@@ -125,6 +155,24 @@ export function recurrenceHint(s: CuratedItem['schedule']): string {
   return s.type === 'weekly' ? `Every ${days}` : `${NTH_EN[s.nth!]} ${days} of each month`;
 }
 
+const BOOKING_EN: Record<CuratedItem['booking'], string> = {
+  registration_required: 'Registration with the organiser is required.',
+  booking_essential: 'Booking is essential.',
+  contact_provider: 'Contact the organiser before attending.',
+  drop_in: 'Drop-in, no booking needed.',
+};
+
+/**
+ * Descrição objectiva e própria, só com os factos verificados: organizador,
+ * recorrência, hora, local, custo e inscrição. Sem texto da fonte.
+ */
+export function factualDescription(it: CuratedItem, organiser: string): string {
+  const when = `${recurrenceHint(it.schedule)}, ${it.schedule.start}${it.schedule.end ? `–${it.schedule.end}` : ''}`;
+  const where = `${it.venue.name}${it.venue.address ? `, ${it.venue.address}` : ''} (${it.venue.postcode})`;
+  const cost = it.cost_text ? ` Cost: ${it.cost_text}.` : ' Cost not stated by the organiser.';
+  return `Organised by ${organiser}. ${when} at ${where}.${cost} ${BOOKING_EN[it.booking]} Check the organiser's page for changes.`;
+}
+
 export interface CuratedPlan {
   bySource: Map<string, RawActivityItem[]>;
   proposals: EligibilityRecord[];
@@ -172,7 +220,8 @@ export function planFromCurated(ds: CuratedDataset, today: string, windowDays = 
       source_item_id: it.id,
       collected_at: `${ds.verified_at}T12:00:00.000Z`,
       title: it.title,
-      description: null,
+      // Descrição PRÓPRIA, gerada só a partir dos factos estruturados (nunca texto da fonte).
+      description: factualDescription(it, org.name),
       raw_category_text: null,
       occurrences,
       recurrence_text_hint: recurrenceHint(it.schedule),
