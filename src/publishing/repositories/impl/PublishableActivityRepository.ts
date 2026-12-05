@@ -4,6 +4,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { aliasedColumn, SAME_PROJECT_LINK, type PromotionLinkColumns } from '../promotionLink.js';
 import type { IPublishableActivityRepository } from '../interfaces.js';
 import type {
   PublishableActivity,
@@ -26,8 +27,8 @@ import { logger } from '../../../lib/logger.js';
 // activities_staging (migration 0018, Activity 8/26), não do JOIN com
 // raw_activity_items — são o resultado do estágio 02-recurrence-detection,
 // já interpretado, não evidência bruta.
-const SELECT = `
-  id, product_key, promoted_activity_id, resolved_venue_staging_id, venue_resolution_status,
+const selectFor = (link: PromotionLinkColumns): string => `
+  id, product_key, ${aliasedColumn('promoted_activity_id', link.activity)}, resolved_venue_staging_id, venue_resolution_status,
   recurrence_type, recurrence_days, recurrence_time,
   raw_activity_items!inner (
     source_key, source_item_id,
@@ -141,13 +142,13 @@ function mapRow(
 }
 
 export class PublishableActivityRepository implements IPublishableActivityRepository {
-  constructor(private readonly db: SupabaseClient) {}
+  constructor(private readonly db: SupabaseClient, private readonly link: PromotionLinkColumns = SAME_PROJECT_LINK) {}
 
   async findUnpublished(productKey: string): Promise<readonly PublishableActivity[]> {
     const { data, error } = await this.db
       .schema('staging')
       .from('activities_staging')
-      .select(SELECT)
+      .select(selectFor(this.link))
       .eq('product_key', productKey)
       // Activity 13/26, Human Review Publication Gate, 2026-09-30 —
       // correcção de causa raiz de segurança. Antes desta linha,
@@ -163,17 +164,17 @@ export class PublishableActivityRepository implements IPublishableActivityReposi
       // exige AMBOS agora, não substitui nenhuma condição existente.
       .eq('proposal_status', 'promoted')
       .in('venue_resolution_status', ['matched', 'proposed_new'])
-      .is('promoted_activity_id', null);
+      .is(this.link.activity, null);
 
     if (error) throw new Error(`PublishableActivityRepository.findUnpublished: ${error.message}`);
-    return this.enrichWithPublicVenueIds((data ?? []) as Record<string, unknown>[]);
+    return this.enrichWithPublicVenueIds((data ?? []) as unknown as Record<string, unknown>[]);
   }
 
   async findDirty(productKey: string): Promise<readonly PublishableActivity[]> {
     const { data, error } = await this.db
       .schema('staging')
       .from('activities_staging')
-      .select(SELECT)
+      .select(selectFor(this.link))
       .eq('product_key', productKey)
       // Activity 13/26, Human Review Publication Gate — mesma correcção,
       // mesmo motivo, aplicada também ao caminho de dirty update: uma
@@ -181,10 +182,10 @@ export class PublishableActivityRepository implements IPublishableActivityReposi
       // conteúdo actual em staging continua no estado humano-aprovado.
       .eq('proposal_status', 'promoted')
       .in('venue_resolution_status', ['matched', 'proposed_new'])
-      .not('promoted_activity_id', 'is', null);
+      .not(this.link.activity, 'is', null);
 
     if (error) throw new Error(`PublishableActivityRepository.findDirty: ${error.message}`);
-    return this.enrichWithPublicVenueIds((data ?? []) as Record<string, unknown>[]);
+    return this.enrichWithPublicVenueIds((data ?? []) as unknown as Record<string, unknown>[]);
   }
 
   /**
@@ -197,12 +198,12 @@ export class PublishableActivityRepository implements IPublishableActivityReposi
     const { data, error } = await this.db
       .schema('staging')
       .from('activities_staging')
-      .select('venue_resolution_status, promoted_activity_id')
+      .select(`venue_resolution_status, ${aliasedColumn('promoted_activity_id', this.link.activity)}`)
       .eq('product_key', productKey);
 
     if (error) throw new Error(`PublishableActivityRepository.describeFunnel: ${error.message}`);
 
-    const rows = (data ?? []) as { venue_resolution_status: string | null; promoted_activity_id: string | null }[];
+    const rows = (data ?? []) as unknown as { venue_resolution_status: string | null; promoted_activity_id: string | null }[];
     const byVenueResolutionStatus: Record<string, number> = {};
     let alreadyPublished = 0;
 
@@ -251,11 +252,11 @@ export class PublishableActivityRepository implements IPublishableActivityReposi
       const { data: venues } = await this.db
         .schema('staging')
         .from('venues_staging')
-        .select('id, promoted_venue_id')
+        .select(`id, ${aliasedColumn('promoted_venue_id', this.link.venue)}`)
         .in('id', stagingVenueIds)
-        .not('promoted_venue_id', 'is', null);
+        .not(this.link.venue, 'is', null);
 
-      for (const v of venues ?? []) {
+      for (const v of (venues ?? []) as unknown as { id: string; promoted_venue_id: string | null }[]) {
         if (v.promoted_venue_id) {
           venueMap.set(v.id as string, v.promoted_venue_id as string);
         }

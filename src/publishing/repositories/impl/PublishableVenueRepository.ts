@@ -4,11 +4,12 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { aliasedColumn, SAME_PROJECT_LINK, type PromotionLinkColumns } from '../promotionLink.js';
 import type { IPublishableVenueRepository } from '../interfaces.js';
 import type { PublishableVenue, PublicVenueId, StagingVenueId } from '../../types/domain.js';
 
-const SELECT = `
-  id, product_key, promoted_venue_id, city, name,
+const selectFor = (link: PromotionLinkColumns): string => `
+  id, product_key, ${aliasedColumn('promoted_venue_id', link.venue)}, city, name,
   raw_venue_items!inner (
     source_key,
     name,
@@ -59,13 +60,13 @@ function mapRow(row: Record<string, unknown>): PublishableVenue {
 }
 
 export class PublishableVenueRepository implements IPublishableVenueRepository {
-  constructor(private readonly db: SupabaseClient) {}
+  constructor(private readonly db: SupabaseClient, private readonly link: PromotionLinkColumns = SAME_PROJECT_LINK) {}
 
   async findUnpublished(productKey: string): Promise<readonly PublishableVenue[]> {
     const { data, error } = await this.db
       .schema('staging')
       .from('venues_staging')
-      .select(SELECT)
+      .select(selectFor(this.link))
       .eq('product_key', productKey)
       .eq('proposal_status', 'promoted')
       // ADR-0022 (Regional Geographic Gate) — defesa em profundidade:
@@ -77,10 +78,10 @@ export class PublishableVenueRepository implements IPublishableVenueRepository {
       // geographic_status NULL (fontes sem região, ou dado anterior à
       // ADR-0022) — por isso o or() inclui NULL explicitamente.
       .or('geographic_status.is.null,geographic_status.neq.outside_region')
-      .is('promoted_venue_id', null);
+      .is(this.link.venue, null);
 
     if (error) throw new Error(`PublishableVenueRepository.findUnpublished: ${error.message}`);
-    return (data ?? []).map(r => mapRow(r as Record<string, unknown>));
+    return (data ?? []).map(r => mapRow(r as unknown as Record<string, unknown>));
   }
 
   async findDirty(productKey: string): Promise<readonly PublishableVenue[]> {
@@ -92,15 +93,15 @@ export class PublishableVenueRepository implements IPublishableVenueRepository {
     const { data, error } = await this.db
       .schema('staging')
       .from('venues_staging')
-      .select(SELECT)
+      .select(selectFor(this.link))
       .eq('product_key', productKey)
       .eq('proposal_status', 'promoted')
       // ADR-0022 — mesma defesa em profundidade que findUnpublished().
       .or('geographic_status.is.null,geographic_status.neq.outside_region')
-      .not('promoted_venue_id', 'is', null);
+      .not(this.link.venue, 'is', null);
 
     if (error) throw new Error(`PublishableVenueRepository.findDirty: ${error.message}`);
-    return (data ?? []).map(r => mapRow(r as Record<string, unknown>));
+    return (data ?? []).map(r => mapRow(r as unknown as Record<string, unknown>));
   }
 
   async findToArchive(productKey: string): Promise<readonly PublishableVenue[]> {
@@ -111,12 +112,12 @@ export class PublishableVenueRepository implements IPublishableVenueRepository {
     const { data, error } = await this.db
       .schema('staging')
       .from('venues_staging')
-      .select(SELECT)
+      .select(selectFor(this.link))
       .eq('product_key', productKey)
       .eq('proposal_status', 'rejected')
-      .not('promoted_venue_id', 'is', null);
+      .not(this.link.venue, 'is', null);
 
     if (error) throw new Error(`PublishableVenueRepository.findToArchive: ${error.message}`);
-    return (data ?? []).map(r => mapRow(r as Record<string, unknown>));
+    return (data ?? []).map(r => mapRow(r as unknown as Record<string, unknown>));
   }
 }

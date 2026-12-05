@@ -9,7 +9,7 @@
 | Recolha semanal em staging (u3a e curadoria) | **READY**, em operação | Cron de segunda às 08:00 Europe/London (PR #76); run 47461362415: 0 novos, 0 duplicados, 148 em `pending_review`, 0 decisões alteradas |
 | Deduplicação contra o catálogo publicado | **Integrada na `main` (PR #77)**; activa quando existir o segredo `PROD_CATALOG_PUBLISHABLE_KEY` | §3 |
 | U8 (fuso por região na publicação) | **Integrado na `main` (PR #77)** | §4; testes `u8UkPublication.e2e.test.ts` |
-| Caminho de escrita na produção | **Preparado e desactivado** (gates no código, migrações em rascunho) | §8 |
+| Caminho de escrita na produção | **Pronto no código e desactivado** (publicador entre projectos, gates, rollback; migrações em rascunho) | §8 |
 | Publicação UK no app de produção | **BLOCKED** | §6: o caminho de escrita não está activo |
 | FiSH | Pendência independente | ICS com HTTP 403 nos runners; termos de reutilização não encontrados |
 | Age UK | Pendência independente | Termos (cl. 5) proíbem reutilizar sem consentimento escrito |
@@ -85,30 +85,35 @@
 
 | # | Tipo | Bloqueio | Desbloqueio |
 |---|---|---|---|
-| 1 | **Código + segurança** | O `PublishingEngine` escreve com `getSupabaseClient()`, e o envGuard (fase 1) só aceita o **staging**. Não há caminho de escrita para a produção (o app lê a produção). | Os gates estão prontos e desactivados (§8). Falta o PR, autorizado pelo PO e com revisão de segurança, que liga dois clientes (ler o staging, escrever na produção), grava a ligação de promoção sem FK e muda `PRODUCTION_PUBLISH_ENABLED`. |
-| 2 | **Infraestrutura** | Não existe credencial de escrita mínima da produção para o Engine, nem Environment `production` com aprovador obrigatório. | Depois do bloqueio 3: credencial do papel `vivere_engine_publisher` (nunca service_role), só nesse Environment. O PO decide a forma de autenticação (§8). |
-| 3 | **Migração** | 0032 por aplicar; o papel mínimo e a ligação de promoção estão só em rascunho (§5, §8). | Janela própria com backup ≤ 24 h e rollback testado no staging. Inclui alteração de RLS, que exige autorização explícita. |
-| 4 | **Infraestrutura** | O segredo `PROD_CATALOG_PUBLISHABLE_KEY` não está no Environment `staging`, por isso a deduplicação ainda corre como "não verificado". | O PO cria o segredo com a chave **publishable** da produção (não é privilegiada). |
-| 5 | **Decisão humana** | Revisão das 148 em `pending_review`: rejeitar os 6 duplicados da FiSH, resolver o venue do Coffee Corner e decidir sobre as 133 da u3a. Só `confirmed_60plus` pode ser promovida. | Revisão no Admin. |
-| 6 | **Decisão humana** | Autorizar a publicação UK na produção (go/no-go) e o merge deste PR. | PO. |
+| 1 | **Infraestrutura (urgente)** | Às 12:00:57 de 05/12, o segredo `STAGING_SUPABASE_SERVICE_KEY` do Environment `staging` passou a conter uma chave **publishable**. O envGuard recusa-a (run 47517527410), por isso o cron de 07/12 vai falhar no preflight sem escrever nada. `PROD_CATALOG_PUBLISHABLE_KEY` **não existe**. | O PO repõe a chave de serviço do **staging** em `STAGING_SUPABASE_SERVICE_KEY` e cria `PROD_CATALOG_PUBLISHABLE_KEY` com a chave publishable da produção. Depois, uma simulação manual. |
+| 2 | **Migração** | 0032 por aplicar; o papel mínimo e as colunas de ligação estão só em rascunho (§5). | Janela com backup ≤ 24 h. Inclui alteração de RLS, que exige autorização explícita. |
+| 3 | **Infraestrutura** | Não existe credencial do papel `vivere_engine_publisher` nem Environment `production` com aprovador obrigatório. | Depois do bloqueio 2. |
+| 4 | **Código (pequeno, depois de 2–3)** | `publishToProduction()` está pronto e testado, mas não tem CLI, e `PRODUCTION_PUBLISH_ENABLED = false`. | PR de activação: CLI que monta os dois clientes a partir do Environment `production` e muda o interruptor. |
+| 5 | **Decisão humana** | Revisão das 148 em `pending_review`: os 6 duplicados da FiSH, o venue do Coffee Corner e as 133 da u3a. Só `confirmed_60plus` pode ser promovida. | Revisão no Admin. |
+| 6 | **Decisão humana** | Go/no-go da publicação UK e merge dos PRs. | PO. |
 | — | Independente | FiSH (403 e termos) e Age UK (termos). | Não bloqueiam as fontes disponíveis. |
 
-## 7. Activação em produção (quando 1–6 estiverem resolvidos)
+## 7. Plano de activação em produção (único)
 
-**Gates objectivos (todos obrigatórios):**
-1. A `main` tem este PR, com CI verde.
-2. O run semanal mais recente está verde (`OK_FONTES_SELECCIONADAS`), com o catálogo **verificado** e 0 duplicados confirmados entre as promovidas.
-3. Backup da produção com ≤ 24 h, verificado.
-4. O `--preview` de publicação do produto UK (só leitura) lista apenas actividades `promoted` com `confirmed_60plus` e venue com coordenadas, e o número coincide com o esperado pelo PO.
-5. Primeira publicação limitada (1 actividade), seguida de verificação na app (raio de Richmond) e de contagem na produção: `+1` em `public.activities` do produto UK (vivere-60-plus-uk-test), sem alterações nas 33 existentes.
+Cada passo exige autorização própria. Um NO-GO em qualquer passo pára o plano; o passo seguinte não começa.
 
-**Rollback:**
-- **Actividade publicada:** arquivar (`engine_status = archived` e `end_date` no passado), que a esconde da app sem apagar (`PublicActivityRepository.archive`). Repor a promoção em staging só por decisão humana.
-- **Código:** reverter o commit de merge. Sem migrações, não há nada a desfazer na BD.
-- **Recolha:** suspender o workflow (`gh workflow disable ingest-richmond-staging.yml`).
-- **Papel de escrita:** revogar a credencial no Environment `production` e correr o rollback do rascunho (drop das políticas e do papel). As linhas já publicadas não são afectadas.
+| Passo | Acção (comando exacto) | GO | NO-GO → reversão |
+|---|---|---|---|
+| 0 | Repor os segredos (bloqueio 1). Depois: `gh workflow run ingest-richmond-staging.yml --ref main -f modo=simulacao -f fontes=disponiveis` | Run verde; o relatório mostra o catálogo verificado (não "não verificado") e 0 novos | Corrigir o segredo; nada foi escrito |
+| 1 | Merge do PR de preparação | CI `success` na `main` (skipped não conta) | `git revert -m 1 <merge>` |
+| 2 | Janela da 0032 (`reviews/2026-12-04-PLANO-0032-0033.md`): pré-check `db/audit/grants-audit.readonly.sql` → backup v5 ≤ 24 h verificado → SQL da 0032 numa transacção → auditoria depois → smoke de 3 passos | Verificação embutida OK; app e admin funcionam | `0032_prod_least_privilege_catalog_favorites.rollback.sql` |
+| 3 | Promover os rascunhos a migrações numeradas (0034 produção: papel; 0035 staging: colunas). Testar no staging primeiro; depois aplicar na produção com backup ≤ 24 h | `has_table_privilege('vivere_engine_publisher','public.activities','DELETE') = false`; `anon` continua só com SELECT; 33 linhas intactas | Rollback no fim de cada rascunho |
+| 4 | Credencial do papel no Environment `production`, com aprovador obrigatório diferente de quem dispara | Gate de alvo e credencial OK | Apagar o segredo do Environment |
+| 5 | PR de activação (CLI e interruptor); revisão de segurança | CI `success`; os testes `publishProduction.e2e` passam | Não fazer merge |
+| 6 | Revisão humana no Admin; o PO fixa a lista exacta (1 stagingId) | Pré-visualização = lista do PO; `promoted` + `confirmed_60plus` + coordenadas | Nada a reverter |
+| 7 | Primeira publicação (1 actividade), aprovada no Environment `production` | Produção: +1 em `public.activities` do produto UK, 33 legadas iguais; visível na app perto de Richmond | `rollbackProductionPublication()`: arquiva (`engine_status = archived`, `end_date` no passado) e não apaga |
 
-## 8. Caminho de escrita na produção (preparado, desactivado)
+**Garantias em todos os passos:**
+- o cron do staging continua só a recolher (`pending_review`);
+- nenhuma publicação é agendada;
+- suspender a recolha: `gh workflow disable ingest-richmond-staging.yml`.
+
+## 8. Caminho de escrita na produção (pronto no código, desactivado)
 
 **A operação do Engine e a publicação são coisas diferentes.**
 - **Operação do Engine** (automática, já activa): recolhe para o staging, deduplica e deixa tudo em `pending_review`. Nunca aprova, promove, publica, rejeita nem apaga.
@@ -116,7 +121,6 @@
   1. uma pessoa promove a actividade no Admin (`promoted`, só com `confirmed_60plus`);
   2. outra pessoa aprova a execução no Environment `production`;
   3. só então o publicador escreve.
-- Não existe agendamento de publicação, e não está previsto nenhum.
 
 **Segregação de permissões**
 
@@ -124,31 +128,26 @@
 |---|---|---|
 | Recolha (`STAGING_SUPABASE_SERVICE_KEY`) | Staging | Escreve só no staging (envGuard). |
 | Catálogo (`PROD_CATALOG_PUBLISHABLE_KEY`) | Produção | Só SELECT anónimo (políticas da 0020). |
-| Publicador (`vivere_engine_publisher`, futuro) | Produção | SELECT e INSERT/UPDATE por coluna em `activities`/`venues`, só em linhas do Engine. Sem DELETE nem TRUNCATE. Nunca service_role. |
-| Auditoria (`publication_runs`/`publication_events`) | Staging | Fica junto da fila revista. |
+| Publicador (`vivere_engine_publisher`) | Produção | SELECT e INSERT/UPDATE por coluna em `activities`/`venues`, só linhas do Engine. Sem DELETE nem TRUNCATE. Nunca service_role. |
+| Auditoria (`publication_runs`/`publication_events`) e ligação de promoção | Staging | Ficam junto da fila revista. |
 
-**Gates no código** (`src/publishing/productionPublishGates.ts`): não faz pedidos de rede nem escritas e não está ligado a nenhum comando.
-- `PRODUCTION_PUBLISH_ENABLED = false`. Só um PR autorizado o muda; nenhuma variável de ambiente o activa.
-- Avalia todos os gates do §7 e devolve todas as falhas:
-  - CI `success` na `main` (skipped não conta);
-  - run semanal com o catálogo verificado e 0 confirmados entre as promovidas;
+**Código:**
+- **`src/publishing/publishProduction.ts`:**
+  - `publishToProduction()` avalia os gates **antes** de `connect()`. Com o interruptor desligado, recusa sem criar clientes;
+  - a escrita fica restrita à lista exacta aprovada pelo PO e aos venues dessas actividades;
+  - `rollbackProductionPublication()` arquiva as actividades publicadas, sem apagar.
+- **`src/publishing/repositories/promotionLink.ts`:** com `PRODUCTION_LINK`, a fila lê e grava `promoted_prod_*_id` (sem FK). O padrão (`SAME_PROJECT_LINK`) mantém o comportamento actual no staging.
+- **`src/publishing/productionPublishGates.ts`:**
+  - CI `success`;
+  - catálogo verificado e 0 confirmados entre as promovidas;
   - backup ≤ 24 h;
-  - pré-visualização só com `promoted` + `confirmed_60plus` + coordenadas, e igual ao número do PO;
-  - primeira publicação limitada a 1 actividade.
-- **Segregação:** o aprovador é obrigatório e tem de ser diferente de quem dispara.
-- **Alvo:** lê do staging e escreve na produção, com uma credencial de role `vivere_engine_publisher`. A service_role é recusada.
+  - só `promoted` + `confirmed_60plus` + coordenadas, igual ao número do PO;
+  - primeira publicação = 1;
+  - aprovador diferente de quem dispara;
+  - role `vivere_engine_publisher` (service_role recusada).
 
-**Ligação de promoção entre projectos:** as FK da 0016 (`promoted_*_id` → `public.*` do mesmo projecto) recusariam ids da produção.
-- O rascunho de staging acrescenta colunas `promoted_prod_*_id`, sem FK.
-- A fonte de verdade continua a ser `engine_activity_id`/`engine_venue_id` na produção.
+**Testes isolados:**
+- `publishProduction.e2e`: dois clientes em memória e repositórios reais. Publica só a aprovada; na produção só há inserts em activities/venues; as 33 legadas ficam intactas; a ligação vai para as colunas sem FK; é idempotente; o rollback arquiva; com o interruptor desligado recusa sem `connect`.
+- `productionDraftMigrations`: as colunas concedidas cobrem exactamente o que os repositórios escrevem; sem DELETE/TRUNCATE; rascunhos fora de `db/migrations`.
 
-**Decisão do PO (autenticação do papel):**
-- (a) ligação Postgres directa, com um utilizador LOGIN membro do papel; evita manusear o segredo JWT do projecto;
-- (b) JWT com a claim `role = vivere_engine_publisher`, assinado com esse segredo; mantém o PostgREST.
-
-**Ordem de activação (cada passo com autorização própria):**
-1. janela da 0032;
-2. aplicar os rascunhos (produção e, se for o caso, staging);
-3. criar a credencial no Environment `production`, com aprovador;
-4. PR que liga os dois clientes e muda o interruptor;
-5. gates do §7.
+**Autenticação do papel:** o código usa clientes PostgREST (supabase-js), por isso a credencial é um JWT com `role = vivere_engine_publisher` e `ref` da produção. O gate lê a claim sem a imprimir.

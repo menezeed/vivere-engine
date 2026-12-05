@@ -20,6 +20,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { SAME_PROJECT_LINK, type PromotionLinkColumns } from '../promotionLink.js';
 import type { IPublicActivityRepository } from '../interfaces.js';
 import type {
   PublishableActivity,
@@ -43,7 +44,15 @@ export function archivedEndDate(now: Date): Date {
 }
 
 export class PublicActivityRepository implements IPublicActivityRepository {
-  constructor(private readonly db: SupabaseClient) {}
+  /**
+   * `staging`: onde gravar a ligação de promoção. Por omissão, o mesmo cliente e
+   * as colunas da 0005 (publicação no próprio projecto). No publicador entre
+   * projectos: o cliente do STAGING e PRODUCTION_LINK (o `db` é o da produção).
+   */
+  constructor(
+    private readonly db: SupabaseClient,
+    private readonly staging: { readonly db: SupabaseClient; readonly link: PromotionLinkColumns } = { db, link: SAME_PROJECT_LINK },
+  ) {}
 
   async insert(activity: PublishableActivity, _runId: PublicationRunId): Promise<PublicActivityId> {
     const { data, error } = await this.db
@@ -130,10 +139,10 @@ export class PublicActivityRepository implements IPublicActivityRepository {
   }
 
   async linkToStaging(stagingActivityId: StagingActivityId, publicActivityId: PublicActivityId): Promise<void> {
-    const { error } = await this.db
+    const { error } = await this.staging.db
       .schema('staging')
       .from('activities_staging')
-      .update({ promoted_activity_id: publicActivityId })
+      .update({ [this.staging.link.activity]: publicActivityId })
       .eq('id', stagingActivityId);
 
     if (error) throw new Error(`PublicActivityRepository.linkToStaging: ${error.message}`);
