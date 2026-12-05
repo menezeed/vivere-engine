@@ -6,13 +6,17 @@
 --   * só public.activities e public.venues (publication_runs/events ficam no staging);
 --   * só SELECT + INSERT/UPDATE nas colunas que o publicador escreve
 --     (PublicActivityRepository / PublicVenueRepository); sem DELETE, sem TRUNCATE;
---   * só linhas do Engine (source_key/product_key/engine_*); as 33 legadas e as do
---     admin não são alteráveis por este papel (políticas abaixo).
+--   * só linhas do Engine (source_key/product_key/engine_*); as legadas (engine_activity_id
+--     nulo: 43 das 44 linhas lidas a 05/12) e as do admin não são alteráveis por este
+--     papel (políticas abaixo).
 -- Autenticação do papel: DECISÃO DO PO (ver RICHMOND-PRODUCAO-PRONTIDAO.md §8).
 
 begin;
 
 create role vivere_engine_publisher nologin noinherit;
+-- O PostgREST liga-se como authenticator e faz SET ROLE para a claim `role` do JWT.
+-- Sem esta pertença, qualquer pedido do publicador falha antes de ler ou escrever.
+grant vivere_engine_publisher to authenticator;
 grant usage on schema public to vivere_engine_publisher;
 
 grant select on public.activities, public.venues to vivere_engine_publisher;
@@ -56,8 +60,10 @@ commit;
 -- drop policy "Engine actualiza venues do Engine" on public.venues;
 -- revoke all on public.activities, public.venues from vivere_engine_publisher;
 -- revoke usage on schema public from vivere_engine_publisher;
+-- revoke vivere_engine_publisher from authenticator;
 -- drop role vivere_engine_publisher;
 -- commit;
 --
 -- VERIFICAÇÃO (só leitura, depois de aplicar): has_table_privilege('vivere_engine_publisher',
--- 'public.activities', 'DELETE') = false; o mesmo para TRUNCATE; anon continua só com SELECT.
+-- 'public.activities', 'DELETE') = false; o mesmo para TRUNCATE; anon continua só com SELECT;
+-- pg_has_role('authenticator', 'vivere_engine_publisher', 'MEMBER') = true.
