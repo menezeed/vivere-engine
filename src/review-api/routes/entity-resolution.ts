@@ -65,6 +65,7 @@ export function entityResolutionRoutes(erService: EntityResolutionService): Hono
         c.req.query('status') || undefined,
         c.req.query('page')     ? Number(c.req.query('page'))     : 1,
         c.req.query('pageSize') ? Number(c.req.query('pageSize')) : 20,
+        c.req.query('search') || undefined,
       );
       return c.json(result);
     } catch (err) {

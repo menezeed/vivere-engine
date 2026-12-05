@@ -253,10 +253,12 @@ export function EntityResolutionPage() {
   const isAdmin    = user?.role === 'admin';
 
   const { data: queue, isLoading } = useQuery({
-    queryKey:  ['er-queue', productKey, statusFilter],
+    // A pesquisa vai ao servidor: a fila pode ter mais linhas do que as 100 carregadas.
+    queryKey:  ['er-queue', productKey, statusFilter, search.trim()],
     queryFn:   () => EntityResolutionService.getQueue({
       product_key: productKey,
       status:      statusFilter || undefined,
+      search:      search.trim() || undefined,
       pageSize:    100,
     }),
     staleTime: 15_000,
