@@ -73,6 +73,8 @@ export interface WeeklyRunReport {
   readonly pendentes: number | null;
   readonly venues_novos: number | null;
   readonly decisoes_humanas_alteradas: number | null;
+  /** Fontes obrigatórias que falharam ou foram saltadas: a execução nunca é OK com alguma. */
+  readonly fontes_com_falha: readonly string[];
   readonly erros: readonly string[];
 }
 
@@ -92,9 +94,10 @@ export function buildWeeklyRunReport(input: {
   const dupStaging = k?.comparacao && k.comparacao_venues ? k.comparacao.duplicated.length + k.comparacao_venues.duplicated.length : null;
   const changed = k?.comparacao ? k.comparacao.status_changed.length + k.comparacao.removed.length
     + (k.comparacao.eligibility_reviews_before === k.comparacao.eligibility_reviews_after ? 0 : 1) : null;
+  const fontesComFalha = (resumo?.fontes ?? []).filter((x) => x.estado === 'falhou' || x.estado === 'saltada').map((x) => x.fonte);
   return {
     modo: input.modo,
-    resultado: erros.length === 0 && (resumo ? !resumo.falhou : input.modo === 'preflight') ? 'OK' : 'FALHOU',
+    resultado: erros.length === 0 && fontesComFalha.length === 0 && (resumo ? !resumo.falhou : input.modo === 'preflight') ? 'OK' : 'FALHOU',
     ligacao_chave_projecto: input.preflight.ligacao_chave_projecto,
     recolhidos: resumo?.totais.recolhidos ?? null,
     novos: resumo?.totais.novos ?? null,
@@ -106,6 +109,7 @@ export function buildWeeklyRunReport(input: {
     pendentes: k?.comparacao?.pending_after ?? resumo?.totais.pending_review ?? null,
     venues_novos: k?.comparacao_venues?.added.length ?? null,
     decisoes_humanas_alteradas: changed,
+    fontes_com_falha: fontesComFalha,
     erros,
   };
 }
@@ -114,7 +118,7 @@ const show = (v: number | null) => (v === null ? '—' : String(v));
 
 export function renderWeeklyRunReport(r: WeeklyRunReport): string {
   return [
-    `## Richmond semanal — ${r.modo} — **${r.resultado}**`,
+    `## Richmond semanal — ${r.modo} — **${r.resultado}**${r.fontes_com_falha.length ? ` (parcial: falhou ${r.fontes_com_falha.join(', ')})` : ''}`,
     '',
     `Ligação chave↔projecto staging (${STAGING_REF}): **${r.ligacao_chave_projecto}**`,
     '',
@@ -122,6 +126,7 @@ export function renderWeeklyRunReport(r: WeeklyRunReport): string {
     '|---|---|---|---|---|---|---|---|---|',
     `| ${show(r.recolhidos)} | ${show(r.novos)}${r.novos_sao_previsao ? ' (previsão)' : ''} | ${show(r.ja_em_staging)} | ${show(r.duplicados_catalogo)}${r.catalogo_verificado ? '' : ' (catálogo não verificado)'} | ${show(r.duplicados_staging)} | ${show(r.pendentes)} | ${show(r.venues_novos)} | ${show(r.decisoes_humanas_alteradas)} | ${r.erros.length} |`,
     '',
+    ...(r.fontes_com_falha.length ? [`**Fontes com falha:** ${r.fontes_com_falha.join(', ')}. As outras fontes correram; as linhas já em staging destas fontes não foram tocadas.`, ''] : []),
     ...(r.erros.length ? ['**Erros**', ...r.erros.map((e) => `- ${e}`), ''] : []),
     'Nada foi aprovado, promovido ou publicado. A produção não é tocada (envGuard).',
     '',

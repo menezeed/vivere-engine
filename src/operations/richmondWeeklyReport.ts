@@ -138,7 +138,7 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
     });
     if (s.skippedExistingItems === undefined && !input.apply) alertas.push('u3a: estado do staging não verificado (dry-run sem instantâneo)');
   } else {
-    fontes.push(failedLine(U3A, u3aStep));
+    fontes.push(failedLine(U3A, u3aStep, pending(U3A, 0)));
   }
 
   // FiSH
@@ -159,7 +159,7 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
     }
   } else {
     const prev = stepOf(input.steps, 'fish-preview');
-    fontes.push(failedLine(FISH, fishStep?.status === 'saltado' && prev?.status === 'falhou' ? prev : fishStep));
+    fontes.push(failedLine(FISH, fishStep?.status === 'saltado' && prev?.status === 'falhou' ? prev : fishStep, pending(FISH, 0)));
   }
 
   // Curadoria (uma linha por fonte; a elegibilidade e os duplicados do catálogo são do conjunto)
@@ -224,10 +224,15 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
   };
 }
 
-function failedLine(fonte: string, step: StepResult | undefined): SourceLine {
+/**
+ * Fonte que falhou: sem números da execução, mas o pending_review que JÁ está
+ * em staging continua a contar (as linhas não são tocadas), para o total não
+ * esconder linhas existentes (ex.: FiSH com HTTP 403 → 148, não 137).
+ */
+function failedLine(fonte: string, step: StepResult | undefined, pendingNow: number | null = null): SourceLine {
   return {
     fonte, estado: step?.status === 'saltado' ? 'saltada' : 'falhou', recolhidos: null, novos: null, novos_sao_previsao: false,
-    ja_em_staging: null, duplicados_catalogo: null, retidos_por_catalogo: null, excluidos: null, elegibilidade: null, pending_review: null,
+    ja_em_staging: null, duplicados_catalogo: null, retidos_por_catalogo: null, excluidos: null, elegibilidade: null, pending_review: pendingNow,
   };
 }
 

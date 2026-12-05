@@ -152,6 +152,19 @@ Os campos opcionais `expect_new`, `expect_pending` e `expect_new_venues` funcion
 - Uma série nova que duplique o catálogo entra em `pending_review` (não é publicada) e tem de ser rejeitada na revisão humana.
 - Para automatizar esta verificação é precisa uma credencial **só de leitura** da produção, com autorização própria.
 
+**FiSH no GitHub Actions (run 47457657296, 05/12/2026):** o ICS (`https://www.fishhelp.org.uk/events/list/?ical=1`, GET, um pedido) devolve **HTTP 403** a partir dos runners do GitHub.
+- A partir de uma ligação residencial, o mesmo pedido devolve 200 `text/calendar` (Cloudflare), e o robots.txt continua a permitir esse URL.
+- Ou seja, o bloqueio é da origem a IPs de datacenter. O URL não mudou e o fornecedor também não.
+- **Não se contorna** (sem proxies, IPs residenciais nem outro user-agent).
+- Até haver decisão, a FiSH falha isolada:
+  - a u3a e a curadoria correm;
+  - a FiSH aparece como `falhou`, com o alerta do 403;
+  - as linhas da FiSH já em staging não são tocadas e continuam a contar no `pending_review`;
+  - o run fica **FALHOU (parcial)**, nunca OK.
+- Opções (decisão do PO):
+  - correr a FiSH a partir de um local permitido (Agendador do Windows);
+  - pedir à FiSH autorização ou uma allowlist para o runner.
+
 **Alternativa sem GitHub:** o mesmo comando no Agendador de Tarefas do Windows, com o ficheiro de ambiente fora do repositório. Ver `docs/operacao/agendador/`.
 
 ## 6. Ordem para pôr a funcionar (cada passo precisa de autorização própria)

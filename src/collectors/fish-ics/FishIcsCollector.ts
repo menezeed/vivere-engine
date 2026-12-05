@@ -54,6 +54,8 @@ export class FishIcsCollector {
     const res = await this.fetchText(FISH_CONFIG.ics_url, {
       headers: { 'User-Agent': FISH_CONFIG.user_agent, Accept: 'text/calendar' },
     });
+    // 04/12/2026: 403 nos runners do GitHub; o mesmo pedido dá 200 fora de datacenters (Cloudflare). Não contornar.
+    if (res.status === 403) throw new Error('ICS FiSH: HTTP 403 (acesso recusado pela origem; provável bloqueio a IPs de datacenter. Não contornar: correr a FiSH a partir de um local permitido ou pedir autorização à FiSH)');
     if (res.status !== 200) throw new Error(`ICS FiSH: HTTP ${res.status}`);
     if (!/BEGIN:VCALENDAR/.test(res.text)) throw new Error('ICS FiSH: resposta não é iCalendar');
     return res.text;

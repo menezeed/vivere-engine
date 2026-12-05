@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const wf = readFileSync(join(__dirname, '..', '..', '.github', 'workflows', 'ingest-richmond-staging.yml'), 'utf8');
+const wf = readFileSync(join(__dirname, '..', '..', '.github', 'workflows', 'ingest-richmond-staging.yml'), 'utf8').replace(/\r\n/g, '\n'); // CRLF em checkouts Windows
 const active = wf.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 
 describe('workflow semanal de Richmond', () => {

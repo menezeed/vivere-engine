@@ -108,6 +108,22 @@ describe('buildRunSummary', () => {
     expect(s.alertas).toEqual(expect.arrayContaining([expect.stringContaining('u3a: RECUSA'), expect.stringContaining('fish-preview: HTTP 503')]));
   });
 
+  it('FiSH com HTTP 403 na escrita: as outras fontes correm, FiSH falhou e o pending_review já em staging continua no total', () => {
+    const steps: StepResult[] = [
+      { step: 'u3a', status: 'ok', exit_code: 0 },
+      { step: 'fish-preview', status: 'falhou', exit_code: 1, error: 'ICS FiSH: HTTP 403 (acesso recusado pela origem)' },
+      { step: 'fish', status: 'saltado', exit_code: null, error: 'preview-fish falhou' },
+      { step: 'curadoria', status: 'ok', exit_code: 0 },
+    ];
+    const full = buildRunSummary(input({ apply: true }));
+    const s = buildRunSummary(input({ apply: true, steps, fish: null }));
+    expect(s.fontes.find((f) => f.fonte === 'u3a_richmond')?.estado).toBe('ok');
+    expect(s.fontes.find((f) => f.fonte === 'fish_neighbourhood_care')).toMatchObject({ estado: 'falhou', novos: null, pending_review: 1 });
+    expect(s.totais.pending_review).toBe(full.totais.pending_review);
+    expect(s.falhou).toBe(true);
+    expect(s.alertas).toContainEqual(expect.stringContaining('fish-preview: ICS FiSH: HTTP 403'));
+  });
+
   it('sem instantâneo nem catálogo: pending_review desconhecido e avisos (não falha)', () => {
     const base = input();
     const s = buildRunSummary({ ...base, staging: null, catalogLabel: null,

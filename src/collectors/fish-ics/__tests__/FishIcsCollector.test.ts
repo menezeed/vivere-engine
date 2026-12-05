@@ -95,6 +95,13 @@ describe('fetchIcs: um único pedido, falha fechada', () => {
     expect(FISH_CONFIG.ics_url).not.toMatch(/wp-json|rest_route|post_type=tribe_events|\/page\//);
   });
 
+  it('HTTP 403 (bloqueio da origem) → erro explícito, sem nova tentativa nem outro URL', async () => {
+    const f = vi.fn(async () => ({ status: 403, text: 'Forbidden' }));
+    await expect(new FishIcsCollector(f, TODAY, NOW).collect()).rejects.toThrow(/HTTP 403 \(acesso recusado pela origem.*Não contornar/);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(f).toHaveBeenCalledWith(FISH_CONFIG.ics_url, expect.anything());
+  });
+
   it.each([[429, 'x'], [500, 'x'], [200, '<html>não é ics</html>']])('HTTP %i / corpo inválido → erro', async (status, text) => {
     const f = vi.fn(async () => ({ status, text }));
     await expect(new FishIcsCollector(f, TODAY, NOW).collect()).rejects.toThrow(/ICS FiSH/);
