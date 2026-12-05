@@ -1,0 +1,163 @@
+name: Richmond semanal (staging)
+
+# Execução semanal do piloto UK Richmond: SÓ STAGING, nunca publica.
+# Reutiliza o comando validado a 04/12/2026 (scripts/run-richmond-weekly.ts)
+# e o envGuard. Documentação: docs/operacao/RICHMOND-OPERACAO-SEMANAL.md §5.
+#
+# Modos (execução manual):
+#   preflight  só leitura: envGuard + estado do staging + porta (por omissão)
+#   simulacao  preflight + execução sem escrita, comparada com o estado lido
+#   escrita    preflight + porta + escrita em staging (--apply --confirm=staging)
+#
+# AGENDAMENTO DESACTIVADO. Activar só com autorização do PO, retirando o
+# comentário das duas linhas abaixo num PR próprio (o agendamento corre na main,
+# em modo escrita):
+#   schedule:
+#     - cron: '30 6 * * 1'   # segunda 06:30 UTC
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'preflight (só leitura) | simulacao (sem escrita) | escrita (staging)'
+        type: choice
+        options: [preflight, simulacao, escrita]
+        default: preflight
+      expect_new:
+        description: 'Opcional: nº exacto de actividades novas esperadas (vazio = não verificar)'
+        type: string
+        default: ''
+      expect_pending:
+        description: 'Opcional: nº de pending_review esperado no fim (vazio = não verificar)'
+        type: string
+        default: ''
+      expect_new_venues:
+        description: 'Opcional: nº exacto de venues novos esperados (vazio = não verificar)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Nunca duas execuções em simultâneo; a segunda espera (não cancela a primeira).
+concurrency:
+  group: richmond-staging-ingest
+  cancel-in-progress: false
+
+jobs:
+  richmond:
+    name: Richmond (${{ inputs.modo || 'escrita' }}) em staging
+    # Só a partir da main deste repositório (forks e outros ramos ficam de fora).
+    if: github.repository == 'menezeed/vivere-engine' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 45
+    env:
+      MODO: ${{ inputs.modo || 'escrita' }}
+      EXPECT_NEW: ${{ inputs.expect_new }}
+      EXPECT_PENDING: ${{ inputs.expect_pending }}
+      EXPECT_NEW_VENUES: ${{ inputs.expect_new_venues }}
+      OUT: richmond-out
+      # Projecto do staging fixo no código: o envGuard só aceita este URL e recusa a produção.
+      VIVERE_ENV: staging
+      SUPABASE_URL: https://jvtcgomwbfojsttepcfc.supabase.co
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Validar configuração (sem mostrar valores)
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+        run: |
+          set -eu
+          case "$MODO" in preflight|simulacao|escrita) ;; *) echo "::error::modo inválido"; exit 1 ;; esac
+          for v in EXPECT_NEW EXPECT_PENDING EXPECT_NEW_VENUES; do
+            val="${!v}"
+            [ -z "$val" ] || [[ "$val" =~ ^[0-9]+$ ]] || { echo "::error::$v tem de ser um inteiro >= 0 ou vazio"; exit 1; }
+          done
+          [ -z "${VIVERE_PRODUCTION_CONFIRM:-}" ] || { echo "::error::VIVERE_PRODUCTION_CONFIRM não pode existir"; exit 1; }
+          [ -n "$SUPABASE_SERVICE_KEY" ] || { echo "::error::segredo STAGING_SUPABASE_SERVICE_KEY em falta no Environment staging"; exit 1; }
+          echo "modo=$MODO; segredo presente (valor não mostrado); URL fixo do staging"
+
+      - name: 1. Preflight (só leitura)
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+        run: |
+          set -u
+          mkdir -p "$OUT/1-preflight"
+          args=(--out="$OUT/1-preflight" --preflight --confirm=staging)
+          [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
+          [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
+          [ -z "$EXPECT_NEW_VENUES" ] || args+=(--expect-new-venues="$EXPECT_NEW_VENUES")
+          npx tsx scripts/run-richmond-weekly.ts "${args[@]}" 2>&1 | tee "$OUT/1-preflight/saida.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: 2. Porta (staging confirmado, ligação chave↔projecto, sem execução em curso)
+        run: npx tsx scripts/richmond-weekly-gate.ts preflight "$OUT/1-preflight"
+
+      - name: 3. Simulação (nada é gravado)
+        if: env.MODO == 'simulacao'
+        run: |
+          set -u
+          mkdir -p "$OUT/2-execucao"
+          args=(--out="$OUT/2-execucao" --staging-snapshot="$OUT/1-preflight/staging-antes.csv")
+          [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
+          [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
+          npx tsx scripts/run-richmond-weekly.ts "${args[@]}" 2>&1 | tee "$OUT/2-execucao/saida.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: 3. Escrita em staging (idempotente; checkpoint antes/depois)
+        if: env.MODO == 'escrita'
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+        run: |
+          set -u
+          mkdir -p "$OUT/2-execucao"
+          args=(--out="$OUT/2-execucao" --apply --confirm=staging)
+          [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
+          [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
+          [ -z "$EXPECT_NEW_VENUES" ] || args+=(--expect-new-venues="$EXPECT_NEW_VENUES")
+          npx tsx scripts/run-richmond-weekly.ts "${args[@]}" 2>&1 | tee "$OUT/2-execucao/saida.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: Relatório da execução
+        if: always()
+        run: |
+          set -u
+          [ -d "$OUT/1-preflight" ] || { echo "## Richmond semanal: não chegou ao preflight" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          run_dir=()
+          [ "$MODO" = preflight ] || run_dir=("$OUT/2-execucao")
+          [ "$MODO" = preflight ] || mkdir -p "$OUT/2-execucao"
+          set +e
+          npx tsx scripts/richmond-weekly-gate.ts report "$OUT/1-preflight" "${run_dir[@]}" --modo="$MODO" >> "$GITHUB_STEP_SUMMARY"
+          code=$?
+          set -e
+          [ ! -f "$OUT/2-execucao/resumo.md" ] || { echo; echo '<details><summary>Resumo por fonte</summary>'; echo; cat "$OUT/2-execucao/resumo.md"; echo '</details>'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
+      - name: Verificar que nenhum ficheiro contém a chave
+        id: sem_chave
+        if: always()
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+        run: |
+          [ -d "$OUT" ] || exit 0
+          [ -n "$SUPABASE_SERVICE_KEY" ] || exit 0
+          if grep -rqF -- "$SUPABASE_SERVICE_KEY" "$OUT"; then
+            echo "::error::a chave apareceu nos relatórios; artefacto NÃO publicado"
+            exit 1
+          fi
+
+      - name: Guardar relatórios (90 dias)
+        if: always() && steps.sem_chave.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: richmond-${{ env.MODO }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: richmond-out/
+          if-no-files-found: ignore
+          retention-days: 90
