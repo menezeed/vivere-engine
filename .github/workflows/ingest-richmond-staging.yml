@@ -139,12 +139,27 @@ jobs:
       - name: 2. Porta (staging confirmado, ligação chave↔projecto, sem execução em curso)
         run: npx tsx scripts/richmond-weekly-gate.ts preflight "$OUT/1-preflight"
 
+      - name: Catálogo publicado (produção, SÓ LEITURA, chave publishable)
+        id: catalogo
+        if: env.MODO != 'preflight'
+        env:
+          CATALOG_MODE: production-readonly
+          CATALOG_PROD_URL: https://ccpqngyupukdefaqvzgl.supabase.co
+          CATALOG_PROD_PUBLISHABLE_KEY: ${{ secrets.PROD_CATALOG_PUBLISHABLE_KEY }}
+          CATALOG_PROD_READONLY_ACK: 'PRODUÇÃO — SOMENTE LEITURA'
+        run: |
+          # Sem a chave publishable: a execução continua e o relatório marca "catálogo não verificado".
+          if [ -z "$CATALOG_PROD_PUBLISHABLE_KEY" ]; then echo "ficheiro=" >> "$GITHUB_OUTPUT"; echo "catálogo não configurado (não verificado)"; exit 0; fi
+          npx tsx scripts/catalog-snapshot.ts --out="$OUT/catalogo-publicado.json"
+          echo "ficheiro=$OUT/catalogo-publicado.json" >> "$GITHUB_OUTPUT"
+
       - name: 3. Simulação (nada é gravado)
         if: env.MODO == 'simulacao'
         run: |
           set -u
           mkdir -p "$OUT/2-execucao"
           args=(--out="$OUT/2-execucao" --fontes="$FONTES" --staging-snapshot="$OUT/1-preflight/staging-antes.csv")
+          [ -z "$CATALOGO" ] || args+=(--catalog="$CATALOGO")
           [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
           [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
           npx tsx scripts/run-richmond-weekly.ts "${args[@]}" 2>&1 | tee "$OUT/2-execucao/saida.log"
@@ -158,6 +173,7 @@ jobs:
           set -u
           mkdir -p "$OUT/2-execucao"
           args=(--out="$OUT/2-execucao" --fontes="$FONTES" --apply --confirm=staging)
+          [ -z "$CATALOGO" ] || args+=(--catalog="$CATALOGO")
           [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
           [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
           [ -z "$EXPECT_NEW_VENUES" ] || args+=(--expect-new-venues="$EXPECT_NEW_VENUES")

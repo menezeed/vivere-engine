@@ -1,22 +1,28 @@
 /**
- * Bloqueio de publicação internacional até U8 (piloto UK, 26/11/2026).
+ * Allowlist de publicação por produto (piloto UK 26/11/2026; U8 05/12/2026):
+ * só produtos com fuso horário definido são publicáveis.
  */
 import { describe, it, expect, vi } from 'vitest';
 import { assertPublishableProduct, InternationalPublicationBlockedError, PUBLISHABLE_PRODUCT_KEYS } from '../publicationGuard';
+import { PRODUCT_TIME_ZONES, productTimeZone } from '../productTimeZones';
 import { PublishingEngine } from '../services/PublishingEngine';
 
-describe('publicationGuard', () => {
-  it('só vivere-60-mais é publicável', () => {
-    expect([...PUBLISHABLE_PRODUCT_KEYS]).toEqual(['vivere-60-mais']);
-    expect(() => assertPublishableProduct('vivere-60-mais')).not.toThrow();
+describe('publicationGuard (U8)', () => {
+  it('publicáveis = produtos com fuso: BR (America/Sao_Paulo) e piloto UK (Europe/London)', () => {
+    expect([...PUBLISHABLE_PRODUCT_KEYS].sort()).toEqual(['vivere-60-mais', 'vivere-60-plus-uk-test']);
+    expect(productTimeZone('vivere-60-mais')).toBe('America/Sao_Paulo');
+    expect(productTimeZone('vivere-60-plus-uk-test')).toBe('Europe/London');
+    expect(Object.isFrozen(PRODUCT_TIME_ZONES)).toBe(true);
+    expect(() => assertPublishableProduct('vivere-60-plus-uk-test')).not.toThrow();
   });
 
-  it.each(['vivere-60-plus-uk-test', 'qualquer-outro'])('recusa %s com motivo U8', (key) => {
-    expect(() => assertPublishableProduct(key)).toThrow(InternationalPublicationBlockedError);
-    expect(() => assertPublishableProduct(key)).toThrow(/U8/);
+  it('produto sem fuso: recusado (guard e productTimeZone)', () => {
+    expect(() => assertPublishableProduct('qualquer-outro')).toThrow(InternationalPublicationBlockedError);
+    expect(() => assertPublishableProduct('qualquer-outro')).toThrow(/sem fuso horário/);
+    expect(() => productTimeZone('qualquer-outro')).toThrow(/sem fuso horário/);
   });
 
-  it('PublishingEngine.publish recusa o produto UK ANTES de qualquer escrita (nem start da run)', async () => {
+  it('PublishingEngine.publish recusa produto sem fuso ANTES de qualquer escrita (nem start da run)', async () => {
     const runRepo = { start: vi.fn(), finish: vi.fn(), fail: vi.fn() };
     const eventRepo = { record: vi.fn(), hasVenuePublishedEvent: vi.fn() };
     const venuePublisher = { publish: vi.fn(), preview: vi.fn() };
@@ -24,7 +30,7 @@ describe('publicationGuard', () => {
     const engine = new PublishingEngine(
       venuePublisher as never, activityPublisher as never, runRepo as never, eventRepo as never,
     );
-    await expect(engine.publish('vivere-60-plus-uk-test', 'test')).rejects.toThrow(InternationalPublicationBlockedError);
+    await expect(engine.publish('qualquer-outro', 'test')).rejects.toThrow(InternationalPublicationBlockedError);
     expect(runRepo.start).not.toHaveBeenCalled();
     expect(venuePublisher.publish).not.toHaveBeenCalled();
     expect(activityPublisher.publish).not.toHaveBeenCalled();

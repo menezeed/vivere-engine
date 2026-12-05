@@ -24,7 +24,7 @@ const cmp = (o: Partial<StagingComparison> = {}): StagingComparison => ({
 const resumo = (o: Partial<RunSummary> = {}): RunSummary => ({
   gerado_em: '2026-12-04T17:47:59Z', modo: 'ESCRITA EM STAGING', estado_staging: 'lido da BD', catalogo: 'não verificado',
   passos: [], fontes: [], totais: { recolhidos: 145, novos: 0, ja_em_staging: 147, duplicados_catalogo: 6, pending_review: 148 },
-  alertas: [], falhou: false, fontes_pendentes: [], ...o,
+  alertas: [], falhou: false, fontes_pendentes: [], duplicados_catalogo_niveis: { confirmados: 0, provaveis: 0, incertos: 0, fontes_nao_verificadas: [] }, ...o,
 });
 
 describe('preflightGate', () => {

@@ -119,13 +119,24 @@ export function publishedCatalogDuplicates(
       else if (ct && pt) conflicts.push(`hora: fonte ${ct}, catálogo ${pt}`);
       if (samePostcode) evidence.push(`mesmo código postal (${c.postcode})`);
       else if (c.postcode && p.postcode) conflicts.push(`código postal: fonte ${c.postcode}, catálogo ${p.postcode}`);
-      const sameUrl = c.url !== null && p.url !== null && sameSeriesUrl(c.url, p.url);
-      if (sameUrl) evidence.push('URL da mesma série na fonte');
+      // Identidade de fonte: o mesmo URL (normalizado) ou o URL da mesma série.
+      const exactUrl = c.url !== null && p.url !== null && normalizedUrl(c.url) !== null && normalizedUrl(c.url) === normalizedUrl(p.url);
+      const sameUrl = exactUrl || (c.url !== null && p.url !== null && sameSeriesUrl(c.url, p.url));
+      if (exactUrl) evidence.push('mesmo URL na fonte');
+      else if (sameUrl) evidence.push('URL da mesma série na fonte');
       const level: CatalogDuplicateLevel = !daysKnown ? 'so_titulo' : (sameTime || samePostcode || sameUrl) ? 'confirmado' : 'provavel';
       out.push({ candidate: c, published: p, level, title_similarity: Math.round(sim * 100) / 100, evidence, conflicts });
     }
   }
   return out;
+}
+
+/** URL comparável: host em minúsculas, sem www., sem barra final nem fragmento. */
+function normalizedUrl(u: string): string | null {
+  try {
+    const x = new URL(u.trim());
+    return `${x.host.toLowerCase().replace(/^www\./, '')}${x.pathname.replace(/\/+$/, '')}${x.search}`;
+  } catch { return null; }
 }
 
 /** URLs da FiSH por ocorrência: /event/<slug>-2-2-2/<data>/ — compara o slug base. */

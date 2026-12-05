@@ -39,11 +39,20 @@ describe('workflow semanal de Richmond', () => {
     expect(active).toMatch(/concurrency:\n {6}group: richmond-staging-ingest\n {6}cancel-in-progress: false/);
   });
 
-  it('projecto do staging fixo; nada da produção', () => {
+  it('projecto do staging fixo; a produção só aparece no passo do catálogo (chave publishable, só leitura)', () => {
     expect(active).toContain('SUPABASE_URL: https://jvtcgomwbfojsttepcfc.supabase.co');
     expect(active).toContain('VIVERE_ENV: staging');
-    expect(wf).not.toContain('ccpqngyupukdefaqvzgl');
     expect(active).not.toMatch(/^\s+VIVERE_PRODUCTION_CONFIRM:\s/m);
+    const prodLines = active.split('\n').filter((l) => l.includes('ccpqngyupukdefaqvzgl'));
+    expect(prodLines).toEqual(['          CATALOG_PROD_URL: https://ccpqngyupukdefaqvzgl.supabase.co']);
+    const step = active.slice(active.indexOf('Catálogo publicado (produção'), active.indexOf('3. Simulação'));
+    expect(step).toContain('CATALOG_MODE: production-readonly');
+    expect(step).toContain('CATALOG_PROD_PUBLISHABLE_KEY: ${{ secrets.PROD_CATALOG_PUBLISHABLE_KEY }}');
+    expect(step).toContain('npx tsx scripts/catalog-snapshot.ts');
+    expect(step).not.toMatch(/SUPABASE_SERVICE_KEY|SUPABASE_URL/);
+    // Sem a chave: segue com "catálogo não verificado" (não falha).
+    expect(step).toMatch(/if \[ -z "\$CATALOG_PROD_PUBLISHABLE_KEY" \]; then echo "ficheiro=" >> "\$GITHUB_OUTPUT"/);
+    expect(active.match(/\[ -z "\$CATALOGO" \] \|\| args\+=\(--catalog="\$CATALOGO"\)/g)).toHaveLength(2);
   });
 
   it('reutiliza o comando validado; escrita só com --apply --confirm=staging depois da porta', () => {
@@ -51,12 +60,15 @@ describe('workflow semanal de Richmond', () => {
     expect(active).toContain('--preflight --confirm=staging');
     expect(active).toContain('--apply --confirm=staging');
     expect(active.indexOf('richmond-weekly-gate.ts preflight')).toBeLessThan(active.indexOf('--apply --confirm=staging'));
-    expect(active).not.toMatch(/publish|approve|promote|migration|db push/i);
+    expect(active).not.toMatch(/publish(?!able)|approve|promote|migration|db push/i);
   });
 
   it('segredo só por env nos passos que o usam; inputs nunca interpolados em run', () => {
     const secretUses = active.match(/\$\{\{\s*secrets\.[A-Z_]+\s*\}\}/g) ?? [];
-    expect(new Set(secretUses)).toEqual(new Set(['${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}']));
+    expect(new Set(secretUses)).toEqual(new Set(['${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}', '${{ secrets.PROD_CATALOG_PUBLISHABLE_KEY }}']));
+    // A chave do catálogo só entra no passo do catálogo, e só como publishable.
+    expect(active.match(/secrets\.PROD_CATALOG_PUBLISHABLE_KEY/g)).toHaveLength(1);
+    expect(active).not.toMatch(/PROD[A-Z_]*SERVICE|SERVICE_ROLE/);
     for (const m of active.matchAll(/^\s+SUPABASE_SERVICE_KEY: (.+)$/gm)) expect(m[1]).toBe('${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}');
     // Nenhuma expressão ${{ }} dentro dos blocos run: (evita injecção e impressão de segredos).
     const runBlocks = [...active.matchAll(/run: \|\n((?:\s{10}.*\n?)+)/g)].map((m) => m[1]!);

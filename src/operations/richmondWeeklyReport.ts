@@ -43,10 +43,40 @@ export interface RunSummary {
   readonly passos: readonly StepResult[];
   readonly fontes: readonly SourceLine[];
   readonly totais: { recolhidos: number; novos: number; ja_em_staging: number; duplicados_catalogo: number; pending_review: number | null };
+  /**
+   * Deduplicação contra o catálogo publicado, por candidato (melhor nível):
+   * confirmados, prováveis, incertos (só título) e as fontes cujo catálogo NÃO foi
+   * verificado. Só sinaliza: nada é apagado nem rejeitado automaticamente.
+   */
+  readonly duplicados_catalogo_niveis: CatalogDuplicateLevels;
   readonly alertas: readonly string[];
   readonly falhou: boolean;
   /** Fontes não executadas nesta execução (--fontes): o resultado só vale para as seleccionadas. */
   readonly fontes_pendentes: readonly string[];
+}
+
+export interface CatalogDuplicateLevels {
+  readonly confirmados: number;
+  readonly provaveis: number;
+  readonly incertos: number;
+  readonly fontes_nao_verificadas: readonly string[];
+}
+
+const LEVEL_RANK: Record<string, number> = { confirmado: 3, provavel: 2, so_titulo: 1 };
+
+/** Melhor nível por candidato (novo_id), somado entre fontes. */
+export function catalogDuplicateLevels(groups: ReadonlyArray<{ fonte: string; lines: readonly CatalogDuplicateLine[] | null }>): CatalogDuplicateLevels {
+  const best = new Map<string, number>();
+  const unchecked: string[] = [];
+  for (const g of groups) {
+    if (g.lines === null) { unchecked.push(g.fonte); continue; }
+    for (const l of g.lines) {
+      const k = `${g.fonte}|${l.novo_id}`;
+      best.set(k, Math.max(best.get(k) ?? 0, LEVEL_RANK[l.nivel] ?? 0));
+    }
+  }
+  const n = (r: number) => [...best.values()].filter((v) => v === r).length;
+  return { confirmados: n(3), provaveis: n(2), incertos: n(1), fontes_nao_verificadas: unchecked };
 }
 
 /* Formas mínimas dos relatórios (só os campos usados). */
@@ -71,6 +101,8 @@ export interface FishReport {
     proposta_elegibilidade: Record<string, number>; duplicados_catalogo_publicado: number | string; retidas_por_duplicar_catalogo: number;
   };
   duplicados_em_staging_apos_escrita: string[];
+  /** Linhas de catalogDuplicateReport() (todas as séries do snapshot). */
+  duplicados_catalogo_publicado?: CatalogDuplicateLine[];
 }
 export interface CuratedReport {
   linhas_gravadas: number;
@@ -229,6 +261,11 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
     alertas,
     falhou: alertas.some((a) => a.startsWith('FALHA')),
     fontes_pendentes: pendentes,
+    duplicados_catalogo_niveis: catalogDuplicateLevels([
+      ...(input.u3a && stepOf(input.steps, 'u3a')?.status === 'ok' ? [{ fonte: U3A, lines: Array.isArray(input.u3a.catalog_duplicates) ? input.u3a.catalog_duplicates : null }] : []),
+      ...(input.fish && stepOf(input.steps, 'fish')?.status === 'ok' ? [{ fonte: FISH, lines: typeof input.fish.contagens.duplicados_catalogo_publicado === 'number' ? input.fish.duplicados_catalogo_publicado ?? [] : null }] : []),
+      ...(input.curated && stepOf(input.steps, 'curadoria')?.status === 'ok' ? [{ fonte: 'curadoria', lines: typeof input.curated.catalogo_publicado !== 'string' && input.curated.catalogo_publicado !== null ? input.curated.duplicados_catalogo_publicado : null }] : []),
+    ]),
   };
 }
 
@@ -260,6 +297,7 @@ export function renderRunSummaryMarkdown(s: RunSummary): string {
     ...s.fontes.map((f) => `| ${f.fonte} | ${f.estado} | ${cell(f.recolhidos)} | ${cell(f.novos)} | ${cell(f.ja_em_staging)} | ${cell(f.duplicados_catalogo)} | ${cell(f.retidos_por_catalogo)} | ${cell(f.excluidos)} | ${cell(f.elegibilidade)} | ${cell(f.pending_review)} |`),
     '',
     `Totais: recolhidos ${s.totais.recolhidos}, novos ${s.totais.novos}, já em staging ${s.totais.ja_em_staging}, duplicados do catálogo ${s.totais.duplicados_catalogo}, pending_review ${cell(s.totais.pending_review)}.`,
+    `Catálogo publicado (candidatos sinalizados para revisão humana; nada é apagado nem rejeitado): confirmados ${s.duplicados_catalogo_niveis.confirmados}, prováveis ${s.duplicados_catalogo_niveis.provaveis}, incertos ${s.duplicados_catalogo_niveis.incertos}, fontes não verificadas: ${s.duplicados_catalogo_niveis.fontes_nao_verificadas.join(', ') || 'nenhuma'}.`,
     '',
     '## Passos',
     ...s.passos.map((p) => `- ${p.step}: ${p.status}${p.exit_code !== null ? ` (código ${p.exit_code})` : ''}${p.error ? ` — ${p.error}` : ''}`),

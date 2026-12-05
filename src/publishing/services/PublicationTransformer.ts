@@ -49,6 +49,7 @@ import type {
   ActivityOccurrence,
 } from '../types/domain.js';
 import { selectNextOccurrence, occurrenceToDateRange } from './occurrenceSelection.js';
+import { productTimeZone } from '../productTimeZones.js';
 import { deriveEngineActivityId } from './activityIdentity.js';
 
 // Activity 9/26, 2026-09-27 — mesmos valores já suportados pelo app
@@ -172,7 +173,8 @@ export class PublicationTransformer {
     publishedAt: Date,
     asOf: Date,
   ): OperationalActivityInput | null {
-    const nextOccurrence = selectNextOccurrence(activity.occurrences, asOf);
+    // U8: "futuro" decide-se no fuso do produto (Europe/London no piloto UK).
+    const nextOccurrence = selectNextOccurrence(activity.occurrences, asOf, productTimeZone(activity.productKey));
     const hasValidRecurrence = isValidStructuredRecurrence(activity.recurrenceType, activity.recurrenceDays);
 
     if (nextOccurrence === null && !hasValidRecurrence) {

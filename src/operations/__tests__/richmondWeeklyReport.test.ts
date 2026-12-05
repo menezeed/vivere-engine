@@ -173,3 +173,20 @@ describe('buildRunSummary', () => {
     expect(md).toContain('Nada foi aprovado, promovido ou publicado.');
   });
 });
+
+describe('catalogDuplicateLevels (relatório semanal)', () => {
+  it('melhor nível por candidato; fontes sem catálogo ficam "não verificadas"', async () => {
+    const { catalogDuplicateLevels } = await import('../richmondWeeklyReport');
+    const r = catalogDuplicateLevels([
+      { fonte: 'u3a_richmond', lines: [{ nivel: 'provavel', novo_id: 'a' }, { nivel: 'confirmado', novo_id: 'a' }, { nivel: 'so_titulo', novo_id: 'b' }] },
+      { fonte: 'curadoria', lines: [{ nivel: 'provavel', novo_id: 'c' }] },
+      { fonte: 'fish_neighbourhood_care', lines: null },
+    ]);
+    expect(r).toEqual({ confirmados: 1, provaveis: 1, incertos: 1, fontes_nao_verificadas: ['fish_neighbourhood_care'] });
+  });
+
+  it('o resumo inclui a linha do catálogo (sinalização, nunca rejeição)', () => {
+    const md = renderRunSummaryMarkdown(buildRunSummary(input()));
+    expect(md).toMatch(/Catálogo publicado \(candidatos sinalizados para revisão humana; nada é apagado nem rejeitado\): confirmados \d+, prováveis \d+, incertos \d+/);
+  });
+});
