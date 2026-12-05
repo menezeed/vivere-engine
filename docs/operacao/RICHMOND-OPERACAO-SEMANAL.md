@@ -165,6 +165,25 @@ Os campos opcionais `expect_new`, `expect_pending` e `expect_new_venues` funcion
   - correr a FiSH a partir de um local permitido (Agendador do Windows);
   - pedir à FiSH autorização ou uma allowlist para o runner.
 
+**Modo "fontes disponíveis" (`fontes`, por omissão `disponiveis`; opção `--fontes` do comando):**
+
+| Valor | Fontes executadas | Resultado |
+|---|---|---|
+| `disponiveis` | u3a e curadoria (Greenwood, Good Neighbours) | `OK_FONTES_SELECCIONADAS`: é PASS **só** para estas fontes. |
+| `todas` | inclui a FiSH | `FALHOU (parcial)` nos runners, por causa do 403. |
+| `fish` | só a FiSH | Só pela linha de comando, para um local permitido (ver abaixo). |
+
+- Com `disponiveis`, a FiSH fica `pendente (não seleccionada)` e nunca conta como sucesso. O relatório e o *Job summary* mostram "PENDENTE: fish_neighbourhood_care".
+- As linhas da FiSH já em staging não são tocadas e continuam a contar no `pending_review`.
+- O preflight, a porta, a idempotência e o checkpoint (sem duplicados nem decisões humanas alteradas) aplicam-se igualmente.
+
+**FiSH fora do GitHub (procedimento preparado, BLOQUEADO até decisão do PO):** os termos de reutilização da FiSH **não foram encontrados** (`PILOTO-UK-FONTES-60PLUS.md`). O 403 nos runners indica que a origem recusa tráfego automático de datacenters. Por isso, a execução no Windows só se activa depois de o PO confirmar a base de reutilização (autorização da FiSH ou decisão registada). Quando for autorizada:
+```powershell
+# Relatório separado; só staging; nada é publicado. Um pedido ao ICS por execução.
+npx tsx --env-file=<ambiente de staging, fora do repo> scripts/run-richmond-weekly.ts `
+  --out=C:\Projects\Vivere\reviews\fish-<data> --fontes=fish --apply --confirm=staging
+```
+
 **Alternativa sem GitHub:** o mesmo comando no Agendador de Tarefas do Windows, com o ficheiro de ambiente fora do repositório. Ver `docs/operacao/agendador/`.
 
 ## 6. Ordem para pôr a funcionar (cada passo precisa de autorização própria)

@@ -9,6 +9,10 @@ name: Richmond semanal (staging)
 #   simulacao  preflight + execução sem escrita, comparada com o estado lido
 #   escrita    preflight + porta + escrita em staging (--apply --confirm=staging)
 #
+# Fontes: disponiveis (por omissão) = u3a + curadoria; a FiSH fica PENDENTE no relatório
+# (o ICS devolve HTTP 403 aos runners do GitHub desde 05/12/2026; não se contorna).
+# Resultado OK_FONTES_SELECCIONADAS = PASS só para as fontes executadas. todas = inclui a FiSH.
+#
 # AGENDAMENTO DESACTIVADO. Activar só com autorização do PO, retirando o
 # comentário das duas linhas abaixo num PR próprio (o agendamento corre na main,
 # em modo escrita):
@@ -22,6 +26,11 @@ on:
         type: choice
         options: [preflight, simulacao, escrita]
         default: preflight
+      fontes:
+        description: 'disponiveis (u3a + curadoria; FiSH pendente, HTTP 403 nos runners) | todas (inclui a FiSH)'
+        type: choice
+        options: [disponiveis, todas]
+        default: disponiveis
       expect_new:
         description: 'Opcional: nº exacto de actividades novas esperadas (vazio = não verificar)'
         type: string
@@ -53,6 +62,7 @@ jobs:
     timeout-minutes: 45
     env:
       MODO: ${{ inputs.modo || 'escrita' }}
+      FONTES: ${{ inputs.fontes || 'disponiveis' }}
       EXPECT_NEW: ${{ inputs.expect_new }}
       EXPECT_PENDING: ${{ inputs.expect_pending }}
       EXPECT_NEW_VENUES: ${{ inputs.expect_new_venues }}
@@ -76,13 +86,14 @@ jobs:
         run: |
           set -eu
           case "$MODO" in preflight|simulacao|escrita) ;; *) echo "::error::modo inválido"; exit 1 ;; esac
+          case "$FONTES" in disponiveis|todas) ;; *) echo "::error::fontes inválidas"; exit 1 ;; esac
           for v in EXPECT_NEW EXPECT_PENDING EXPECT_NEW_VENUES; do
             val="${!v}"
             [ -z "$val" ] || [[ "$val" =~ ^[0-9]+$ ]] || { echo "::error::$v tem de ser um inteiro >= 0 ou vazio"; exit 1; }
           done
           [ -z "${VIVERE_PRODUCTION_CONFIRM:-}" ] || { echo "::error::VIVERE_PRODUCTION_CONFIRM não pode existir"; exit 1; }
           [ -n "$SUPABASE_SERVICE_KEY" ] || { echo "::error::segredo STAGING_SUPABASE_SERVICE_KEY em falta no Environment staging"; exit 1; }
-          echo "modo=$MODO; segredo presente (valor não mostrado); URL fixo do staging"
+          echo "modo=$MODO; fontes=$FONTES; segredo presente (valor não mostrado); URL fixo do staging"
 
       - name: 1. Preflight (só leitura)
         env:
@@ -105,7 +116,7 @@ jobs:
         run: |
           set -u
           mkdir -p "$OUT/2-execucao"
-          args=(--out="$OUT/2-execucao" --staging-snapshot="$OUT/1-preflight/staging-antes.csv")
+          args=(--out="$OUT/2-execucao" --fontes="$FONTES" --staging-snapshot="$OUT/1-preflight/staging-antes.csv")
           [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
           [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
           npx tsx scripts/run-richmond-weekly.ts "${args[@]}" 2>&1 | tee "$OUT/2-execucao/saida.log"
@@ -118,7 +129,7 @@ jobs:
         run: |
           set -u
           mkdir -p "$OUT/2-execucao"
-          args=(--out="$OUT/2-execucao" --apply --confirm=staging)
+          args=(--out="$OUT/2-execucao" --fontes="$FONTES" --apply --confirm=staging)
           [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
           [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
           [ -z "$EXPECT_NEW_VENUES" ] || args+=(--expect-new-venues="$EXPECT_NEW_VENUES")
@@ -157,7 +168,7 @@ jobs:
         if: always() && steps.sem_chave.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: richmond-${{ env.MODO }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: richmond-${{ env.MODO }}-${{ env.FONTES }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: richmond-out/
           if-no-files-found: ignore
           retention-days: 90

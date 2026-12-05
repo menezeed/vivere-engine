@@ -124,6 +124,35 @@ describe('buildRunSummary', () => {
     expect(s.alertas).toContainEqual(expect.stringContaining('fish-preview: ICS FiSH: HTTP 403'));
   });
 
+  it('--fontes=disponiveis: FiSH pendente (não falhou, não ok), total de pending_review inteiro, resultado só para as seleccionadas', () => {
+    const steps: StepResult[] = [
+      { step: 'u3a', status: 'ok', exit_code: 0 },
+      { step: 'fish-preview', status: 'excluido', exit_code: null, error: 'não seleccionada' },
+      { step: 'fish', status: 'excluido', exit_code: null, error: 'não seleccionada' },
+      { step: 'curadoria', status: 'ok', exit_code: 0 },
+    ];
+    const full = buildRunSummary(input({ apply: true }));
+    const s = buildRunSummary(input({ apply: true, steps, fish: null }));
+    expect(s.fontes.find((f) => f.fonte === 'fish_neighbourhood_care')).toMatchObject({ estado: 'pendente (não seleccionada)', novos: null, pending_review: 1 });
+    expect(s.totais.pending_review).toBe(full.totais.pending_review);
+    expect(s.falhou).toBe(false);
+    expect(s.fontes_pendentes).toEqual(['fish_neighbourhood_care']);
+    expect(s.alertas).toContainEqual(expect.stringMatching(/^PENDENTE: fish_neighbourhood_care/));
+    expect(renderRunSummaryMarkdown(s)).toContain('OK só para as fontes seleccionadas; PENDENTE: fish_neighbourhood_care');
+  });
+
+  it('--fontes=fish: u3a e curadoria pendentes, o pending_review delas continua no total', () => {
+    const steps: StepResult[] = [
+      { step: 'u3a', status: 'excluido', exit_code: null }, { step: 'fish-preview', status: 'ok', exit_code: 0 },
+      { step: 'fish', status: 'ok', exit_code: 0 }, { step: 'curadoria', status: 'excluido', exit_code: null },
+    ];
+    const full = buildRunSummary(input({ apply: true }));
+    const s = buildRunSummary(input({ apply: true, steps, u3a: null, curated: null }));
+    expect(s.fontes_pendentes).toEqual(['u3a_richmond', 'curadoria']);
+    expect(s.totais.pending_review).toBe(full.totais.pending_review);
+    expect(s.falhou).toBe(false);
+  });
+
   it('sem instantâneo nem catálogo: pending_review desconhecido e avisos (não falha)', () => {
     const base = input();
     const s = buildRunSummary({ ...base, staging: null, catalogLabel: null,

@@ -51,6 +51,12 @@ describe('workflow semanal de Richmond', () => {
     expect(active).not.toMatch(/echo[^\n]*SUPABASE_SERVICE_KEY"?\s*$/m);
   });
 
+  it('fontes: disponiveis por omissão (FiSH pendente), passadas por env à simulação e à escrita', () => {
+    expect(active).toMatch(/fontes:\n(?:\s+.*\n)*?\s+options: \[disponiveis, todas\]\n\s+default: disponiveis/);
+    expect(active).toContain("FONTES: ${{ inputs.fontes || 'disponiveis' }}");
+    expect(active.match(/--fontes="\$FONTES"/g)).toHaveLength(2);
+  });
+
   it('relatório sempre gerado; artefacto só se nenhum ficheiro contiver a chave', () => {
     expect(active).toMatch(/Relatório da execução\n\s+if: always\(\)/);
     expect(active).toContain('GITHUB_STEP_SUMMARY');

@@ -24,7 +24,7 @@ const cmp = (o: Partial<StagingComparison> = {}): StagingComparison => ({
 const resumo = (o: Partial<RunSummary> = {}): RunSummary => ({
   gerado_em: '2026-12-04T17:47:59Z', modo: 'ESCRITA EM STAGING', estado_staging: 'lido da BD', catalogo: 'não verificado',
   passos: [], fontes: [], totais: { recolhidos: 145, novos: 0, ja_em_staging: 147, duplicados_catalogo: 6, pending_review: 148 },
-  alertas: [], falhou: false, ...o,
+  alertas: [], falhou: false, fontes_pendentes: [], ...o,
 });
 
 describe('preflightGate', () => {
@@ -108,5 +108,22 @@ describe('falha isolada de uma fonte (run #3, FiSH HTTP 403)', () => {
   it('fonte saltada também impede OK, mesmo sem erros', () => {
     const fontes = [{ fonte: 'fish_neighbourhood_care', estado: 'saltada' }] as unknown as RunSummary['fontes'];
     expect(buildWeeklyRunReport({ modo: 'simulacao', preflight: preflightGate(pf()), resumo: resumo({ modo: 'DRY-RUN', fontes }), checkpoint: null }).resultado).toBe('FALHOU');
+  });
+});
+
+describe('modo fontes disponíveis (FiSH pendente)', () => {
+  it('fontes seleccionadas OK: OK_FONTES_SELECCIONADAS (nunca OK pleno) e FiSH listada como pendente', () => {
+    const fontes = [{ fonte: 'u3a_richmond', estado: 'ok' }, { fonte: 'fish_neighbourhood_care', estado: 'pendente (não seleccionada)' }] as unknown as RunSummary['fontes'];
+    const r = buildWeeklyRunReport({ modo: 'escrita', preflight: preflightGate(pf()), resumo: resumo({ fontes, fontes_pendentes: ['fish_neighbourhood_care'] }), checkpoint: { cumprido: true, falhas: [], comparacao: cmp(), comparacao_venues: cmp() } });
+    expect(r).toMatchObject({ resultado: 'OK_FONTES_SELECCIONADAS', fontes_pendentes: ['fish_neighbourhood_care'], fontes_com_falha: [], pendentes: 148 });
+    const md = renderWeeklyRunReport(r);
+    expect(md).toContain('**OK_FONTES_SELECCIONADAS**');
+    expect(md).toContain('**PENDENTE (não executada nesta execução):** fish_neighbourhood_care');
+  });
+
+  it('fonte seleccionada falhou com outra pendente: FALHOU', () => {
+    const fontes = [{ fonte: 'u3a_richmond', estado: 'falhou' }, { fonte: 'fish_neighbourhood_care', estado: 'pendente (não seleccionada)' }] as unknown as RunSummary['fontes'];
+    const r = buildWeeklyRunReport({ modo: 'simulacao', preflight: preflightGate(pf()), resumo: resumo({ modo: 'DRY-RUN', fontes, fontes_pendentes: ['fish_neighbourhood_care'], falhou: true }), checkpoint: null });
+    expect(r.resultado).toBe('FALHOU');
   });
 });

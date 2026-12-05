@@ -11,7 +11,8 @@
  */
 import { statusCountsBySource, type StagingSnapshotRow } from '../persistence/stagingSnapshot';
 
-export type StepStatus = 'ok' | 'falhou' | 'saltado';
+/** 'excluido' = passo não seleccionado nesta execução (--fontes): fonte PENDENTE, nunca sucesso. */
+export type StepStatus = 'ok' | 'falhou' | 'saltado' | 'excluido';
 
 export interface StepResult {
   readonly step: 'u3a' | 'fish-preview' | 'fish' | 'curadoria';
@@ -22,7 +23,7 @@ export interface StepResult {
 
 export interface SourceLine {
   readonly fonte: string;
-  readonly estado: 'ok' | 'falhou' | 'bloqueada (termos)' | 'saltada';
+  readonly estado: 'ok' | 'falhou' | 'bloqueada (termos)' | 'saltada' | 'pendente (não seleccionada)';
   readonly recolhidos: number | null;
   readonly novos: number | null;
   readonly novos_sao_previsao: boolean;
@@ -44,6 +45,8 @@ export interface RunSummary {
   readonly totais: { recolhidos: number; novos: number; ja_em_staging: number; duplicados_catalogo: number; pending_review: number | null };
   readonly alertas: readonly string[];
   readonly falhou: boolean;
+  /** Fontes não executadas nesta execução (--fontes): o resultado só vale para as seleccionadas. */
+  readonly fontes_pendentes: readonly string[];
 }
 
 /* Formas mínimas dos relatórios (só os campos usados). */
@@ -187,7 +190,9 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
       alertas.push(`FALHA curadoria: duplicados em staging depois da escrita: ${input.curated.duplicados_em_staging_apos_escrita.join(', ')}`);
     }
   } else {
-    fontes.push(failedLine('curadoria', curStep));
+    // Sem a curadoria, o pending_review das suas fontes (tudo o que não é u3a nem FiSH) continua a contar.
+    const others = statusBySource ? Object.entries(statusBySource).filter(([k]) => k !== U3A && k !== FISH).reduce((n, [, v]) => n + (v['pending_review'] ?? 0), 0) : null;
+    fontes.push(failedLine('curadoria', curStep, others));
   }
   for (const org of input.blockedOrganisations) {
     fontes.push({
@@ -196,6 +201,8 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
     });
   }
 
+  const pendentes = fontes.filter((f) => f.estado === 'pendente (não seleccionada)').map((f) => f.fonte);
+  if (pendentes.length) alertas.push(`PENDENTE: ${pendentes.join(', ')} não executada(s) nesta execução; o resultado só vale para as fontes seleccionadas`);
   for (const s of input.steps) if (s.status === 'falhou') alertas.push(`FALHA no passo ${s.step}${s.error ? `: ${s.error}` : ''}`);
   alertas.push(...(input.extraAlerts ?? []));
   if (!input.catalogLabel) alertas.push('catálogo publicado não verificado (sem --catalog): duplicados contra a produção não detectados');
@@ -221,6 +228,7 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
     },
     alertas,
     falhou: alertas.some((a) => a.startsWith('FALHA')),
+    fontes_pendentes: pendentes,
   };
 }
 
@@ -231,7 +239,7 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
  */
 function failedLine(fonte: string, step: StepResult | undefined, pendingNow: number | null = null): SourceLine {
   return {
-    fonte, estado: step?.status === 'saltado' ? 'saltada' : 'falhou', recolhidos: null, novos: null, novos_sao_previsao: false,
+    fonte, estado: step?.status === 'excluido' ? 'pendente (não seleccionada)' : step?.status === 'saltado' ? 'saltada' : 'falhou', recolhidos: null, novos: null, novos_sao_previsao: false,
     ja_em_staging: null, duplicados_catalogo: null, retidos_por_catalogo: null, excluidos: null, elegibilidade: null, pending_review: pendingNow,
   };
 }
@@ -245,7 +253,7 @@ export function renderRunSummaryMarkdown(s: RunSummary): string {
     '',
     `- Estado do staging: ${s.estado_staging}`,
     `- Catálogo publicado: ${s.catalogo}`,
-    `- Resultado: **${s.falhou ? 'FALHOU' : 'OK'}**${s.modo === 'DRY-RUN' ? ' (nada foi gravado; "novos" é uma previsão)' : ''}`,
+    `- Resultado: **${s.falhou ? 'FALHOU' : s.fontes_pendentes.length ? `OK só para as fontes seleccionadas; PENDENTE: ${s.fontes_pendentes.join(', ')}` : 'OK'}**${s.modo === 'DRY-RUN' ? ' (nada foi gravado; "novos" é uma previsão)' : ''}`,
     '',
     '| Fonte | Estado | Recolhidos | Novos | Já em staging | Dup. catálogo | Retidos | Excluídos | Elegibilidade | pending_review |',
     '|---|---|---|---|---|---|---|---|---|---|',
