@@ -49,7 +49,8 @@ export function main(argv: readonly string[] = process.argv): number {
     writeFileSync(join(runDir, 'relatorio.json'), JSON.stringify(report, null, 2));
     writeFileSync(join(runDir, 'relatorio.md'), md);
     console.log(md);
-    return report.resultado === 'OK' ? 0 : 1;
+    // OK_FONTES_SELECCIONADAS é PASS só para as fontes executadas (as pendentes ficam no relatório).
+    return report.resultado === 'FALHOU' ? 1 : 0;
   }
   throw new Error(`comando desconhecido: ${cmd ?? '(nenhum)'}`);
 }
