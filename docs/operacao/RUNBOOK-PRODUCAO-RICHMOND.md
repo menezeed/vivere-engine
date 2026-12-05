@@ -24,17 +24,29 @@ npx tsx scripts/catalog-fingerprint.ts richmond-run/*/catalogo-publicado.json
 # esperado antes da publicação: linhas=44 legadas=43 sha256=cde0b9df…ce5d2
 ```
 
-## Fase A — Backup (pré-requisito de B, C e E)
+## Fase A — Backup v5 (pré-requisito de B, C e G)
 
-Na consola do Supabase aparece "No backups" (plano FREE), por isso o único backup recuperável é o v5 local. O último aceite é `C:\VivereBackup\execucao-20261123-002306`, com 12 dias: **não serve** (o limite é ≤ 24 h).
+- **O que existe hoje:**
+  - a consola do Supabase não tem backups (plano FREE);
+  - o único backup recuperável é o v5 local cifrado. O último aceite (`C:\VivereBackup\execucao-20261123-002306`) tem 12 dias e **não serve**, porque o limite é ≤ 24 h.
+- **Ferramentas verificadas a 05/12:** `reviews/BACKUP-v5/V5-FICHEIROS.sha256`, 27/27 ficheiros OK (em `C:\Projects\Vivere\reviews`: `sha256sum -c BACKUP-v5/V5-FICHEIROS.sha256`).
+- **Pré-requisitos do PO:**
+  - password da BD de produção (sem eco);
+  - host do Session pooler da produção;
+  - pen `F:` com `vivere-backup-PRIVADA.asc`.
+- **Pré-verificação opcional, só leitura (pelo PO):** `BACKUP/1-inventario.readonly.sql`, `BACKUP-v5/v5-inventario.readonly.sql` e `BACKUP-v5/v5-extensoes.readonly.sql`. Antecipam as paragens fail-closed.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File C:\Projects\Vivere\reviews\BACKUP\executar-backup.ps1 -CaCert C:\VivereBackup\<certificado>.crt
-powershell -ExecutionPolicy Bypass -File C:\Projects\Vivere\reviews\BACKUP\executar-restauro.ps1 -Execucao "C:\VivereBackup\execucao-<AAAAMMDD-HHMMSS>"
+$fpr = Get-Content C:\VivereBackup\chave-backup.txt
+powershell -ExecutionPolicy Bypass -File C:\Projects\Vivere\reviews\BACKUP-v5\v5-backup.ps1 -Alvo producao -Destinatario $fpr -PgBin C:\VivereBackup\ferramentas\pgsql\bin
+# confirmar "PRODUCAO (ccpqngyupukdefaqvzgl)"; registar FORA do PC o "SHA-256 DO MANIFESTO"
+powershell -ExecutionPolicy Bypass -File C:\Projects\Vivere\reviews\BACKUP-v5\v5-restauro.ps1 -Execucao "C:\VivereBackup\execucao-<AAAAMMDD-HHMMSS>" -HashManifesto <SHA-256> -ChavePrivada F:\vivere-backup-PRIVADA.asc -PgBin C:\VivereBackup\ferramentas\pgsql\bin
 ```
 
-- **GO:** o comparador escreve `VEREDICTO: ACEITE`, e a hora da execução fica registada (UTC). Essa hora alimenta o gate `backup.takenAt`.
-- **NO-GO:** qualquer outro resultado. Nada foi alterado na produção.
+- **GO:**
+  - o restauro numa base descartável termina com `VEREDICTO: ACEITE` e limpeza confirmada;
+  - a hora UTC do backup fica registada e alimenta o gate `backup.takenAt` (≤ 24 h no momento das fases B, C e G).
+- **NO-GO:** qualquer outro resultado. Enviar só a etapa e o código de saída. Nada foi alterado na produção.
 
 ## Fase B — 0032 (só produção)
 
@@ -75,7 +87,13 @@ Nenhum valor passa pelo chat nem pelo Claude.
 2. Secret do Environment `production`: **`PROD_PUBLISHER_JWT`**.
    - É um JWT HS256 assinado com o *legacy JWT secret* da produção (Dashboard → Settings → JWT Keys), com claims `role = vivere_engine_publisher`, `ref = ccpqngyupukdefaqvzgl` e `exp` curto (≤ 7 dias).
    - Gerado na máquina do PO; nunca a `service_role`.
-3. **Rollback:** apagar o secret, ou o Environment.
+3. Secret do Environment `production`: **`STAGING_SUPABASE_SERVICE_KEY`**, com o mesmo valor do Environment `staging`.
+   - O publicador lê a fila e grava a auditoria e a ligação **no staging**.
+   - Os segredos de um Environment não são visíveis noutro.
+4. **Dependência do P0-5:** o JWT do papel depende do legacy JWT secret (HS256).
+   - Se esse segredo for revogado (W3) ou migrado para signing keys, o token tem de ser re-emitido com a chave nova antes da publicação seguinte.
+5. **Verificar sem ver valores:** `gh secret list --env production --repo menezeed/vivere-engine` lista os 2 nomes.
+6. **Rollback:** apagar os secrets, ou o Environment.
 
 ## Fase E — PR de activação (código; o único passo que liga o publicador)
 
@@ -86,14 +104,24 @@ O que falta no código:
 
 Merge só com autorização. Os testes `publishProduction.e2e` e `productionPublishGates` têm de passar.
 
-## Fase F — Decisão humana no Admin (staging)
+## Fase F — Primeira atividade e decisão humana (staging)
 
-A candidata `7430d092-eef9-49c2-982c-633c7579f895` precisa, antes de `promoted`, de:
-1. um venue resolvido: Greenwood Community Centre, 1a School Road, Hampton Hill TW12 1QL.
-   - Coordenadas ONS (postcodes.io): **51.425848, -0.360267**, a 5,6 km do centro de Richmond.
-2. uma recorrência semanal (quinta-feira, 14:15).
-   - Hoje a linha só tem 5 ocorrências datadas, até 24/12, e deixa de estar visível depois disso.
-3. promoção pelo PO (`promoted`); a classificação `confirmed_60plus` já está registada.
+Candidata: `7430d092-eef9-49c2-982c-633c7579f895`, "FLexercise Over 60s" (Greenwood, quinta 14:15–15:15).
+- **Evidência:** a página oficial diz "specially designed for people aged over 60". Está classificada `confirmed_60plus` (revisão de 27/11, válida 180 dias) e não aparece no catálogo da produção (44 linhas).
+
+**Bloqueios técnicos (não são decisão humana):**
+1. **Recorrência:** a curadoria enviava "Every Thursday", que o detector EN não reconhece, por isso as 4 séries da Greenwood ficaram com a recorrência a null.
+   - Corrigido no PR #82, mas só para novas ingestões; a linha existente é saltada (idempotência).
+   - Falta reprocessá-la, ou corrigir as 3 colunas (`weekly`, `{4}`, `14:15`) com autorização de escrita no staging.
+   - Sem isso, a linha só tem 5 ocorrências, até 24/12.
+2. **Venue:** a curadoria não cria `venues_staging`, e o Admin só aceita candidatos existentes; *propose-new* deixa `resolved_venue_staging_id` nulo.
+   - Falta ingerir o venue da curadoria: Greenwood Community Centre, 1a School Road, Hampton Hill TW12 1QL; ONS (postcodes.io) **51.425848, -0.360267**, a 5,6 km de Richmond.
+   - Depois, correr a resolução de entidades.
+
+**Decisão humana, depois dos dois pontos:**
+1. no Admin, aceitar o venue candidato e aprovar o venue;
+2. promover a atividade (`promoted`);
+3. fixar a lista do PO = `["7430d092-eef9-49c2-982c-633c7579f895"]`.
 
 ## Fase G — Primeira publicação (1 actividade)
 
