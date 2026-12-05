@@ -161,11 +161,14 @@ jobs:
 
       - name: 3. Simulação (nada é gravado)
         if: env.MODO == 'simulacao'
+        env:
+          # Vazio quando o catálogo não foi lido (sem chave ou consulta falhada): não verificado.
+          CATALOGO: ${{ steps.catalogo.outputs.ficheiro }}
         run: |
           set -u
           mkdir -p "$OUT/2-execucao"
           args=(--out="$OUT/2-execucao" --fontes="$FONTES" --staging-snapshot="$OUT/1-preflight/staging-antes.csv")
-          [ -z "$CATALOGO" ] || args+=(--catalog="$CATALOGO")
+          [ -z "${CATALOGO:-}" ] || args+=(--catalog="$CATALOGO")
           [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
           [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
           npx tsx scripts/run-richmond-weekly.ts "${args[@]}" 2>&1 | tee "$OUT/2-execucao/saida.log"
@@ -175,11 +178,12 @@ jobs:
         if: env.MODO == 'escrita'
         env:
           SUPABASE_SERVICE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+          CATALOGO: ${{ steps.catalogo.outputs.ficheiro }}
         run: |
           set -u
           mkdir -p "$OUT/2-execucao"
           args=(--out="$OUT/2-execucao" --fontes="$FONTES" --apply --confirm=staging)
-          [ -z "$CATALOGO" ] || args+=(--catalog="$CATALOGO")
+          [ -z "${CATALOGO:-}" ] || args+=(--catalog="$CATALOGO")
           [ -z "$EXPECT_NEW" ] || args+=(--expect-new="$EXPECT_NEW")
           [ -z "$EXPECT_PENDING" ] || args+=(--expect-pending="$EXPECT_PENDING")
           [ -z "$EXPECT_NEW_VENUES" ] || args+=(--expect-new-venues="$EXPECT_NEW_VENUES")
