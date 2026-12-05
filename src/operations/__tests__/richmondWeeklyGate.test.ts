@@ -90,3 +90,23 @@ describe('buildWeeklyRunReport', () => {
     expect(renderWeeklyRunReport(r)).toContain('2 (previsão)');
   });
 });
+
+describe('falha isolada de uma fonte (run #3, FiSH HTTP 403)', () => {
+  it('u3a e curadoria OK, FiSH falhou: FALHOU (parcial), fonte listada, pendentes do staging inteiros', () => {
+    const fontes = [
+      { fonte: 'u3a_richmond', estado: 'ok' }, { fonte: 'fish_neighbourhood_care', estado: 'falhou' }, { fonte: 'greenwood_hhhvc', estado: 'ok' },
+    ] as unknown as RunSummary['fontes'];
+    const alerta = 'FALHA no passo fish-preview: ICS FiSH: HTTP 403 (acesso recusado pela origem)';
+    const r = buildWeeklyRunReport({ modo: 'escrita', preflight: preflightGate(pf()), resumo: resumo({ fontes, falhou: true, alertas: [alerta] }), checkpoint: { cumprido: true, falhas: [], comparacao: cmp(), comparacao_venues: cmp() } });
+    expect(r).toMatchObject({ resultado: 'FALHOU', fontes_com_falha: ['fish_neighbourhood_care'], novos: 0, duplicados_staging: 0, pendentes: 148, decisoes_humanas_alteradas: 0 });
+    expect(r.erros).toEqual([alerta]);
+    const md = renderWeeklyRunReport(r);
+    expect(md).toContain('**FALHOU** (parcial: falhou fish_neighbourhood_care)');
+    expect(md).not.toMatch(/\*\*OK\*\*/);
+  });
+
+  it('fonte saltada também impede OK, mesmo sem erros', () => {
+    const fontes = [{ fonte: 'fish_neighbourhood_care', estado: 'saltada' }] as unknown as RunSummary['fontes'];
+    expect(buildWeeklyRunReport({ modo: 'simulacao', preflight: preflightGate(pf()), resumo: resumo({ modo: 'DRY-RUN', fontes }), checkpoint: null }).resultado).toBe('FALHOU');
+  });
+});
