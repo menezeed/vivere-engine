@@ -8,6 +8,7 @@ export const EntityResolutionService = {
   async getQueue(params: {
     product_key: string;
     status?: string;
+    search?: string;
     page?: number;
     pageSize?: number;
   }): Promise<ListResponse<ERQueueItem>> {

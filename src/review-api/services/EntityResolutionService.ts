@@ -35,9 +35,10 @@ export class EntityResolutionService {
     status:     string | undefined,
     page:       number,
     pageSize:   number,
+    search?:    string,
   ): Promise<ListResponse<ERQueueItem>> {
     if (!productKey) throw new Error('product_key é obrigatório');
-    return this.erRepo.listQueue({ product_key: productKey, status, page, pageSize });
+    return this.erRepo.listQueue({ product_key: productKey, status, page, pageSize, search });
   }
 
   // ── Candidatos ─────────────────────────────────────────────────────────────

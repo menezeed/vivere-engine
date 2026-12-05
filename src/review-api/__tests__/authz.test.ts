@@ -665,7 +665,10 @@ describe('parâmetros de paginação na query string', () => {
     expect((await call('GET', '/api/activities?page=&pageSize=', t)).status).toBe(200);
     expect(svc.listActivities).toHaveBeenLastCalledWith(expect.objectContaining({ page: undefined, pageSize: undefined }));
     expect((await call('GET', '/api/entity-resolution/queue?product_key=vivere-60-mais&page=3&pageSize=100', t)).status).toBe(200);
-    expect(er.listQueue).toHaveBeenLastCalledWith('vivere-60-mais', undefined, 3, 100);
+    expect(er.listQueue).toHaveBeenLastCalledWith('vivere-60-mais', undefined, 3, 100, undefined);
+    // Pesquisa da fila de ER chega ao serviço (filtrada no servidor, não só na página carregada).
+    expect((await call('GET', '/api/entity-resolution/queue?product_key=vivere-60-plus-uk-test&pageSize=100&search=FLexercise', t)).status).toBe(200);
+    expect(er.listQueue).toHaveBeenLastCalledWith('vivere-60-plus-uk-test', undefined, 1, 100, 'FLexercise');
     expect((await call('GET', '/api/ingestion-runs', t)).status).toBe(200);
     expect(runRepo.list).toHaveBeenLastCalledWith(20);
     expect((await call('GET', '/api/ingestion-runs?limit=50', t)).status).toBe(200);

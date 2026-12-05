@@ -56,8 +56,19 @@ export interface ERStats {
 export interface ERQueueQuery {
   product_key: string;
   status?:     string;
+  /** Pesquisa no título, no SERVIDOR (a fila tem mais linhas do que uma página). */
+  search?:     string;
   page?:       number;
   pageSize?:   number;
+}
+
+/**
+ * Termo de pesquisa seguro para um filtro or() do PostgREST (título OU menção do local):
+ * retira os caracteres de sintaxe do filtro e os curingas; máx. 100. Vazio → sem filtro.
+ */
+export function erSearchTerm(raw: string | undefined): string | null {
+  const t = (raw ?? '').replace(/[,()"\\%_*:.]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+  return t || null;
 }
 
 // ── Repository ────────────────────────────────────────────────────────────────
@@ -86,11 +97,19 @@ export class EntityResolutionReviewRepository {
       `, { count: 'exact' })
       .eq('product_key', query.product_key)
       .order('resolution_confidence', { ascending: false, nullsFirst: false })
+      // Desempate estável: sem isto, com confiança nula em todas, a paginação não é determinística.
+      .order('id', { ascending: true })
       .range(offset, offset + pageSize - 1);
 
     // Filtrar por status se especificado
     if (query.status && query.status !== 'all') {
       q = q.eq('venue_resolution_status', query.status);
+    }
+    // A UI só carrega 100 linhas; filtrar só no browser escondia actividades fora dessa
+    // página (ex.: FLexercise na posição 147 de 148). O filtro tem de ser no servidor.
+    const term = erSearchTerm(query.search);
+    if (term) {
+      q = q.or(`title.ilike.*${term}*,venue_mention_raw_text.ilike.*${term}*`, { referencedTable: 'raw_activity_items' });
     }
 
     const { data, error, count } = await q;
