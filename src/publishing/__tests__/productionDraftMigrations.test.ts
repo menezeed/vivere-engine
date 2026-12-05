@@ -42,6 +42,14 @@ describe('rascunhos do publicador de produção', () => {
     expect(PROD).toMatch(/-- drop role vivere_engine_publisher;/);
   });
 
+  it('o PostgREST consegue assumir o papel (pertença do authenticator), com rollback simétrico', () => {
+    // Sem isto, o JWT com role = vivere_engine_publisher é recusado no SET ROLE e nada corre.
+    expect(active(PROD)).toContain(`grant ${PRODUCTION_PUBLISHER_ROLE} to authenticator;`);
+    expect(PROD).toContain(`-- revoke ${PRODUCTION_PUBLISHER_ROLE} from authenticator;`);
+    // O papel continua sem herança nem login: só o PostgREST o assume, por pedido.
+    expect(active(PROD)).not.toMatch(/grant [a-z_]+ to vivere_engine_publisher|create role[^;]*\blogin\b(?!.*nologin)/i);
+  });
+
   it('as colunas concedidas cobrem exactamente o que os repositórios escrevem', () => {
     const sql = active(PROD);
     const cases: Array<[string, 'activities' | 'venues']> = [
