@@ -52,7 +52,14 @@ describe('workflow semanal de Richmond', () => {
     expect(step).not.toMatch(/SUPABASE_SERVICE_KEY|SUPABASE_URL/);
     // Sem a chave: segue com "catálogo não verificado" (não falha).
     expect(step).toMatch(/if \[ -z "\$CATALOG_PROD_PUBLISHABLE_KEY" \]; then echo "ficheiro=" >> "\$GITHUB_OUTPUT"/);
-    expect(active.match(/\[ -z "\$CATALOGO" \] \|\| args\+=\(--catalog="\$CATALOGO"\)/g)).toHaveLength(2);
+    expect(active.match(/\[ -z "\$\{CATALOGO:-\}" \] \|\| args\+=\(--catalog="\$CATALOGO"\)/g)).toHaveLength(2);
+    // Run #13 (47521884291): CATALOGO nunca era definido → "unbound variable" com set -u.
+    // A saída do passo do catálogo tem de chegar, por env, à simulação E à escrita.
+    expect(active.match(/^ {10}CATALOGO: \$\{\{ steps\.catalogo\.outputs\.ficheiro \}\}$/gm)).toHaveLength(2);
+    for (const name of ['3. Simulação (nada é gravado)', '3. Escrita em staging']) {
+      const s = active.slice(active.indexOf(name), active.indexOf('run: |', active.indexOf(name)));
+      expect(s, name).toContain('CATALOGO: ${{ steps.catalogo.outputs.ficheiro }}');
+    }
     // Consulta falhada: não aborta a recolha; segue sem catálogo (não verificado) e só usa o ficheiro em caso de sucesso.
     expect(step).toMatch(/if npx tsx scripts\/catalog-snapshot\.ts --out="\$OUT\/catalogo-publicado\.json"; then\n\s+echo "ficheiro=\$OUT\/catalogo-publicado\.json" >> "\$GITHUB_OUTPUT"\n\s+else\n\s+echo "ficheiro=" >> "\$GITHUB_OUTPUT"/);
     expect(step).toContain('NÃO VERIFICADA');
@@ -93,4 +100,45 @@ describe('workflow semanal de Richmond', () => {
     expect(active).toMatch(/grep -rqF -- "\$SUPABASE_SERVICE_KEY" "\$OUT"/);
     expect(active).toMatch(/if: always\(\) && steps\.sem_chave\.outcome == 'success'\n\s+uses: actions\/upload-artifact@v4/);
   });
+});
+
+describe('passos 3 executados de facto (bash, set -u): catálogo ausente, vazio ou presente', () => {
+  const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
+  const { mkdtempSync, writeFileSync, chmodSync } = require('node:fs') as typeof import('node:fs');
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  let bash: string | null = null;
+  try { execFileSync('bash', ['-c', 'true']); bash = 'bash'; } catch { bash = null; }
+
+  /** Bloco `run: |` do passo, com o npx trocado por um stub que só imprime os argumentos. */
+  function stepScript(name: string): string {
+    const start = active.indexOf(`- name: ${name}`);
+    const m = /run: \|\n((?: {10}.*\n?)+)/.exec(active.slice(start));
+    return m![1]!.split('\n').map((l) => l.slice(10)).join('\n');
+  }
+  function runStep(name: string, extraEnv: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'wf-'));
+    const stub = join(dir, 'npx');
+    writeFileSync(stub, '#!/usr/bin/env bash\necho "ARGS: $*"\n');
+    chmodSync(stub, 0o755);
+    const env: Record<string, string> = {
+      PATH: `${dir}:${process.env['PATH'] ?? ''}`, OUT: join(dir, 'out'), FONTES: 'disponiveis',
+      EXPECT_NEW: '', EXPECT_PENDING: '148', EXPECT_NEW_VENUES: '', ...extraEnv,
+    };
+    return execFileSync(bash!, ['-e', '-c', stepScript(name)], { env, encoding: 'utf8' });
+  }
+
+  for (const name of ['3. Simulação (nada é gravado)', '3. Escrita em staging (idempotente; checkpoint antes/depois)']) {
+    it.skipIf(!bash)(`${name}: sem CATALOGO definido → corre sem --catalog (não verificado), sem "unbound variable"`, () => {
+      const out = runStep(name, {});
+      expect(out).toContain('ARGS: tsx scripts/run-richmond-weekly.ts');
+      expect(out).not.toContain('--catalog');
+      expect(out).toContain('--expect-pending=148');
+    });
+    it.skipIf(!bash)(`${name}: CATALOGO vazio → sem --catalog`, () => {
+      expect(runStep(name, { CATALOGO: '' })).not.toContain('--catalog');
+    });
+    it.skipIf(!bash)(`${name}: CATALOGO com ficheiro → --catalog passado`, () => {
+      expect(runStep(name, { CATALOGO: 'richmond-out/catalogo-publicado.json' })).toContain('--catalog=richmond-out/catalogo-publicado.json');
+    });
+  }
 });
