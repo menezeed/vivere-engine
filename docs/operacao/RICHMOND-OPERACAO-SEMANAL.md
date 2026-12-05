@@ -119,9 +119,24 @@ O workflow reutiliza o comando validado (`scripts/run-richmond-weekly.ts`) e o e
 
 Os campos opcionais `expect_new`, `expect_pending` e `expect_new_venues` funcionam como as opções `--expect-*`.
 
-**Agendamento: DESACTIVADO.**
-- O cron (`30 6 * * 1`, segunda às 06:30 UTC, em modo `escrita`) está só em comentário no ficheiro.
-- Activá-lo exige um PR próprio, autorizado pelo PO.
+**Agendamento: ACTIVO** (autorizado pelo PO a 05/12/2026; só staging)
+- **Quando:** segunda às **08:00 Europe/London**.
+  - O cron do GitHub é em UTC, por isso dispara às 07:00 e às 08:00 UTC.
+  - O job `horario` (sem segredos) só deixa seguir o disparo certo: BST = 07:00 UTC, GMT = 08:00 UTC. O outro termina como `skipped`.
+  - O GitHub pode atrasar os disparos agendados alguns minutos (por vezes mais).
+- **O quê:** é sempre `escrita` com `fontes=disponiveis`.
+  - Correm a u3a e a curadoria (Greenwood e Good Neighbours).
+  - A FiSH fica PENDENTE e o GitHub não lhe faz nenhum pedido. A Age UK continua bloqueada pelos termos.
+  - Não há expectativas fixas: as actividades novas entram em `pending_review` e o checkpoint falha com duplicados, linhas removidas ou decisões humanas alteradas.
+- **Resultado:**
+  - `OK_FONTES_SELECCIONADAS` (verde) quando as fontes seleccionadas passam.
+  - Qualquer falha de uma fonte seleccionada ou do checkpoint deixa o run vermelho e o GitHub envia email.
+- **Suspender já** (não apaga nada nem mexe no staging):
+  - na UI: Actions → "Richmond semanal (staging)" → `···` → **Disable workflow**;
+  - na linha de comandos: `gh workflow disable ingest-richmond-staging.yml`.
+  - Retomar: **Enable workflow**, ou `gh workflow enable ingest-richmond-staging.yml`.
+  - Para parar um run em curso: **Cancel run**. Se ficar uma `ingestion_run` em `running`, o preflight seguinte recusa avançar até ser verificada.
+- **Inactividade:** o GitHub desactiva os agendamentos de repositórios públicos ao fim de 60 dias sem actividade. Se acontecer, reactivar com **Enable workflow**.
 
 **Protecções**
 - **Projecto staging fixo:** `SUPABASE_URL=https://jvtcgomwbfojsttepcfc.supabase.co` está no workflow e `VIVERE_ENV=staging`. O envGuard recusa a produção e qualquer outro URL.
@@ -194,7 +209,7 @@ npx tsx --env-file=<ambiente de staging, fora do repo> scripts/run-richmond-week
 2. Integrar o PR do workflow.
 3. Criar o Environment `staging` (ramo `main`) com o segredo `STAGING_SUPABASE_SERVICE_KEY`.
 4. Correr manualmente `preflight` e depois `escrita`. O resultado esperado é 0 erros e nenhuma decisão humana alterada.
-5. A activação do cron é uma decisão do PO e entra num PR próprio.
+5. Cron activado a 05/12/2026 (segunda 08:00 Europe/London, `fontes=disponiveis`).
 6. **Revisão humana**, que é independente da recolha:
    - rejeitar os 6 duplicados FiSH;
    - resolver o local do Coffee Corner;
