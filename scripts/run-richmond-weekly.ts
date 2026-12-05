@@ -34,6 +34,12 @@
  * os números combinados (--expect-new-venues para venues_staging).
  * Qualquer falha → código 1 e checkpoint.json.
  *
+ * Fontes (--fontes=todas|disponiveis|fish; por omissão todas):
+ *   disponiveis = u3a + curadoria (Greenwood, Good Neighbours). A FiSH fica PENDENTE
+ *     (o ICS devolve HTTP 403 aos runners do GitHub, 05/12/2026); nunca conta como sucesso.
+ *   fish = só a FiSH (preview + ingest), para correr num local permitido.
+ *   Os passos não seleccionados ficam 'excluido' e o relatório lista as fontes pendentes.
+ *
  * Código de saída: 0 OK; 1 se algum passo falhou, houve duplicados ou um critério do checkpoint falhou.
  * Nunca aprova, promove nem publica (publicationGuard bloqueia produtos não-BR até U8).
  */
@@ -52,7 +58,15 @@ const PRODUCT = ['vivere', '60', 'plus', 'uk', 'test'].join('-');
 
 const arg = (argv: readonly string[], name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
+export const SOURCE_SETS = {
+  todas: ['u3a', 'fish-preview', 'fish', 'curadoria'],
+  disponiveis: ['u3a', 'curadoria'],
+  fish: ['fish-preview', 'fish'],
+} as const satisfies Record<string, ReadonlyArray<StepResult['step']>>;
+export type SourceSet = keyof typeof SOURCE_SETS;
+
 export interface WeeklyOptions {
+  fontes: SourceSet;
   out: string; apply: boolean; preflight: boolean; expect: CheckpointExpectations; expectNewVenues?: number; catalog?: string; stagingSnapshot?: string; fishIcsFile?: string; today?: string;
 }
 
@@ -72,14 +86,16 @@ export function parseWeeklyArgs(argv: readonly string[]): WeeklyOptions {
   const expect: CheckpointExpectations = { newRows: int('expect-new'), pendingAfter: int('expect-pending') };
   const stagingSnapshot = arg(argv, 'staging-snapshot');
   if ((apply || preflight) && stagingSnapshot) throw new Error('RECUSA: --staging-snapshot só em simulação (na escrita o estado é lido da BD)');
-  const known = new Set(['out', 'apply', 'preflight', 'confirm', 'expect-new', 'expect-pending', 'expect-new-venues', 'catalog', 'staging-snapshot', 'fish-ics-file', 'today']);
+  const fontes = (arg(argv, 'fontes') ?? 'todas') as SourceSet;
+  if (!Object.hasOwn(SOURCE_SETS, fontes)) throw new Error(`--fontes tem de ser ${Object.keys(SOURCE_SETS).join('|')}`);
+  const known = new Set(['fontes', 'out', 'apply', 'preflight', 'confirm', 'expect-new', 'expect-pending', 'expect-new-venues', 'catalog', 'staging-snapshot', 'fish-ics-file', 'today']);
   for (const a of argv.slice(2)) {
     const name = a.replace(/^--/, '').split('=')[0]!;
     if (!a.startsWith('--') || !known.has(name)) throw new Error(`opção desconhecida: ${a}`);
   }
   // Os passos correm com cwd na raiz do repo: caminhos absolutos.
   const abs = (p: string | undefined) => (p ? resolve(p) : undefined);
-  return { out: resolve(out), apply, preflight, expect, expectNewVenues: int('expect-new-venues'), catalog: abs(arg(argv, 'catalog')), stagingSnapshot: abs(stagingSnapshot), fishIcsFile: abs(arg(argv, 'fish-ics-file')), today: arg(argv, 'today') };
+  return { fontes, out: resolve(out), apply, preflight, expect, expectNewVenues: int('expect-new-venues'), catalog: abs(arg(argv, 'catalog')), stagingSnapshot: abs(stagingSnapshot), fishIcsFile: abs(arg(argv, 'fish-ics-file')), today: arg(argv, 'today') };
 }
 
 /** Argumentos de cada passo (função pura, testada). */
@@ -153,12 +169,19 @@ export async function main(argv: readonly string[] = process.argv): Promise<numb
   }
 
   console.log(`=== Richmond semanal — ${o.apply ? 'ESCRITA EM STAGING' : 'SIMULAÇÃO (nada é gravado)'} — saída ${o.out} ===`);
+  console.log(`Fontes: ${o.fontes} (${SOURCE_SETS[o.fontes].join(', ')})`);
+  const selected = new Set<StepResult['step']>(SOURCE_SETS[o.fontes]);
+  const excluded = (step: StepResult['step']): StepResult => ({ step, status: 'excluido', exit_code: null, error: `não seleccionada (--fontes=${o.fontes})` });
   const steps: StepResult[] = [];
-  steps.push(runStep('u3a', args.u3a, o.out));
-  const prev = runStep('fish-preview', args['fish-preview'], o.out);
-  steps.push(prev);
-  steps.push(prev.status === 'ok' ? runStep('fish', args.fish, o.out) : { step: 'fish', status: 'saltado', exit_code: null, error: 'preview-fish falhou' });
-  steps.push(runStep('curadoria', args.curadoria, o.out));
+  steps.push(selected.has('u3a') ? runStep('u3a', args.u3a, o.out) : excluded('u3a'));
+  if (selected.has('fish-preview')) {
+    const prev = runStep('fish-preview', args['fish-preview'], o.out);
+    steps.push(prev);
+    steps.push(prev.status === 'ok' ? runStep('fish', args.fish, o.out) : { step: 'fish', status: 'saltado', exit_code: null, error: 'preview-fish falhou' });
+  } else {
+    steps.push(excluded('fish-preview'), excluded('fish'));
+  }
+  steps.push(selected.has('curadoria') ? runStep('curadoria', args.curadoria, o.out) : excluded('curadoria'));
   for (const s of steps) console.log(`  ${s.step}: ${s.status}${s.error ? ` — ${s.error}` : ''}`);
 
   let staging: StagingSnapshotRow[] | null = null;

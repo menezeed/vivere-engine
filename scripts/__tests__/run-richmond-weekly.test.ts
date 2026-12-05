@@ -34,6 +34,18 @@ describe('parseWeeklyArgs', () => {
   });
 });
 
+describe('--fontes', () => {
+  it('por omissão todas; disponiveis = u3a + curadoria (sem FiSH); fish = só FiSH; outro valor recusado', async () => {
+    const { SOURCE_SETS } = await import('../run-richmond-weekly');
+    expect(parseWeeklyArgs(argv('--out=x')).fontes).toBe('todas');
+    expect(parseWeeklyArgs(argv('--out=x', '--fontes=disponiveis', '--apply', '--confirm=staging')).fontes).toBe('disponiveis');
+    expect(SOURCE_SETS.disponiveis).toEqual(['u3a', 'curadoria']);
+    expect(SOURCE_SETS.fish).toEqual(['fish-preview', 'fish']);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--fontes=u3a'))).toThrow(/--fontes tem de ser/);
+    expect(() => parseWeeklyArgs(argv('--out=x', '--fontes=toString'))).toThrow(/--fontes tem de ser/);
+  });
+});
+
 describe('stepArgs', () => {
   it('simulação: u3a em --dry-run; FiSH e curadoria sem --apply; snapshot e catálogo passados a todos', () => {
     const a = stepArgs(parseWeeklyArgs(argv('--out=o', '--staging-snapshot=s.csv', '--catalog=c.csv', '--today=2026-12-07')));

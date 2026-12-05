@@ -61,7 +61,9 @@ export interface CheckpointFile {
 
 export interface WeeklyRunReport {
   readonly modo: string;
-  readonly resultado: 'OK' | 'FALHOU';
+  /** OK_FONTES_SELECCIONADAS: PASS só para as fontes executadas; as pendentes ficam listadas. */
+  readonly resultado: 'OK' | 'OK_FONTES_SELECCIONADAS' | 'FALHOU';
+  readonly fontes_pendentes: readonly string[];
   readonly ligacao_chave_projecto: PreflightGate['ligacao_chave_projecto'];
   readonly recolhidos: number | null;
   readonly novos: number | null;
@@ -97,7 +99,9 @@ export function buildWeeklyRunReport(input: {
   const fontesComFalha = (resumo?.fontes ?? []).filter((x) => x.estado === 'falhou' || x.estado === 'saltada').map((x) => x.fonte);
   return {
     modo: input.modo,
-    resultado: erros.length === 0 && fontesComFalha.length === 0 && (resumo ? !resumo.falhou : input.modo === 'preflight') ? 'OK' : 'FALHOU',
+    resultado: !(erros.length === 0 && fontesComFalha.length === 0 && (resumo ? !resumo.falhou : input.modo === 'preflight')) ? 'FALHOU'
+      : (resumo?.fontes_pendentes ?? []).length > 0 ? 'OK_FONTES_SELECCIONADAS' : 'OK',
+    fontes_pendentes: resumo?.fontes_pendentes ?? [],
     ligacao_chave_projecto: input.preflight.ligacao_chave_projecto,
     recolhidos: resumo?.totais.recolhidos ?? null,
     novos: resumo?.totais.novos ?? null,
@@ -126,6 +130,7 @@ export function renderWeeklyRunReport(r: WeeklyRunReport): string {
     '|---|---|---|---|---|---|---|---|---|',
     `| ${show(r.recolhidos)} | ${show(r.novos)}${r.novos_sao_previsao ? ' (previsão)' : ''} | ${show(r.ja_em_staging)} | ${show(r.duplicados_catalogo)}${r.catalogo_verificado ? '' : ' (catálogo não verificado)'} | ${show(r.duplicados_staging)} | ${show(r.pendentes)} | ${show(r.venues_novos)} | ${show(r.decisoes_humanas_alteradas)} | ${r.erros.length} |`,
     '',
+    ...(r.fontes_pendentes.length ? [`**PENDENTE (não executada nesta execução):** ${r.fontes_pendentes.join(', ')}. O resultado só vale para as fontes seleccionadas; as linhas já em staging destas fontes não foram tocadas.`, ''] : []),
     ...(r.fontes_com_falha.length ? [`**Fontes com falha:** ${r.fontes_com_falha.join(', ')}. As outras fontes correram; as linhas já em staging destas fontes não foram tocadas.`, ''] : []),
     ...(r.erros.length ? ['**Erros**', ...r.erros.map((e) => `- ${e}`), ''] : []),
     'Nada foi aprovado, promovido ou publicado. A produção não é tocada (envGuard).',
