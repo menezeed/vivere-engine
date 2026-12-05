@@ -13,12 +13,17 @@ name: Richmond semanal (staging)
 # (o ICS devolve HTTP 403 aos runners do GitHub desde 05/12/2026; não se contorna).
 # Resultado OK_FONTES_SELECCIONADAS = PASS só para as fontes executadas. todas = inclui a FiSH.
 #
-# AGENDAMENTO DESACTIVADO. Activar só com autorização do PO, retirando o
-# comentário das duas linhas abaixo num PR próprio (o agendamento corre na main,
-# em modo escrita):
-#   schedule:
-#     - cron: '30 6 * * 1'   # segunda 06:30 UTC
+# AGENDAMENTO ACTIVO (autorização do PO, 05/12/2026): segunda às 08:00 Europe/London,
+# só staging, modo escrita, fontes=disponiveis (u3a + curadoria; FiSH PENDENTE, sem
+# pedidos à FiSH; Age UK bloqueada pelos termos). O cron do GitHub é em UTC: dispara
+# às 07:00 e às 08:00 UTC e o job "horario" só deixa seguir o que corresponde às
+# 08:00 de Londres (BST = 07:00 UTC; GMT = 08:00 UTC). Atrasos do GitHub são possíveis.
+# Suspender: Actions → Richmond semanal (staging) → ··· → Disable workflow
+#   (ou gh workflow disable ingest-richmond-staging.yml). Ver docs §5.
 on:
+  schedule:
+    - cron: '0 7 * * 1'   # 08:00 em Londres durante o BST
+    - cron: '0 8 * * 1'   # 08:00 em Londres durante o GMT
   workflow_dispatch:
     inputs:
       modo:
@@ -47,22 +52,45 @@ on:
 permissions:
   contents: read
 
-# Nunca duas execuções em simultâneo; a segunda espera (não cancela a primeira).
-concurrency:
-  group: richmond-staging-ingest
-  cancel-in-progress: false
-
 jobs:
+  # Sem segredos nem Environment: decide se o disparo agendado é o das 08:00 de Londres.
+  horario:
+    name: Hora de Londres (08:00, GMT/BST)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      correr: ${{ steps.h.outputs.correr }}
+    steps:
+      - id: h
+        env:
+          EVENTO: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+        run: |
+          # Desvio de Londres face a UTC em horas (0 = GMT, 1 = BST), pelo ICU do Node (não depende do tzdata).
+          off=$(node -e 'const d=new Date();const t=(z)=>new Date(d.toLocaleString("en-US",{timeZone:z}));console.log(Math.round((t("Europe/London")-t("UTC"))/36e5))')
+          if [ "$EVENTO" != schedule ]; then c=true
+          elif [ "$CRON" = '0 7 * * 1' ] && [ "$off" = 1 ]; then c=true
+          elif [ "$CRON" = '0 8 * * 1' ] && [ "$off" = 0 ]; then c=true
+          else c=false; fi
+          echo "evento=$EVENTO cron=$CRON offset_londres=$off correr=$c"
+          echo "correr=$c" >> "$GITHUB_OUTPUT"
+
   richmond:
-    name: Richmond (${{ inputs.modo || 'escrita' }}) em staging
-    # Só a partir da main deste repositório (forks e outros ramos ficam de fora).
-    if: github.repository == 'menezeed/vivere-engine' && github.ref == 'refs/heads/main'
+    name: Richmond (${{ github.event_name == 'schedule' && 'escrita agendada' || inputs.modo || 'escrita' }}) em staging
+    needs: horario
+    # Só a partir da main deste repositório (forks e outros ramos ficam de fora) e à hora certa.
+    if: needs.horario.outputs.correr == 'true' && github.repository == 'menezeed/vivere-engine' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: staging
     timeout-minutes: 45
+    # Nunca duas execuções em simultâneo; a segunda espera (não cancela a primeira).
+    concurrency:
+      group: richmond-staging-ingest
+      cancel-in-progress: false
     env:
-      MODO: ${{ inputs.modo || 'escrita' }}
-      FONTES: ${{ inputs.fontes || 'disponiveis' }}
+      # Agendado: sempre escrita em staging com fontes=disponiveis (nunca a FiSH pelo GitHub).
+      MODO: ${{ github.event_name == 'schedule' && 'escrita' || inputs.modo || 'escrita' }}
+      FONTES: ${{ github.event_name == 'schedule' && 'disponiveis' || inputs.fontes || 'disponiveis' }}
       EXPECT_NEW: ${{ inputs.expect_new }}
       EXPECT_PENDING: ${{ inputs.expect_pending }}
       EXPECT_NEW_VENUES: ${{ inputs.expect_new_venues }}

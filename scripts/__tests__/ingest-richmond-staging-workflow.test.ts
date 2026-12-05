@@ -11,10 +11,24 @@ const wf = readFileSync(join(__dirname, '..', '..', '.github', 'workflows', 'ing
 const active = wf.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 
 describe('workflow semanal de Richmond', () => {
-  it('só execução manual: agendamento desactivado (cron apenas em comentário)', () => {
-    expect(active).toMatch(/^on:\n {2}workflow_dispatch:/m);
-    expect(active).not.toMatch(/schedule:|cron:/);
-    expect(wf).toMatch(/#\s+schedule:/);
+  it('agendamento: só os dois disparos de segunda (07:00 e 08:00 UTC) e execução manual', () => {
+    expect(active).toMatch(/^on:\n {2}schedule:\n {4}- cron: '0 7 \* \* 1'.*\n {4}- cron: '0 8 \* \* 1'.*\n {2}workflow_dispatch:/m);
+    expect(active.match(/cron:/g)).toHaveLength(2);
+  });
+
+  it('08:00 Europe/London: o job horario só deixa seguir o disparo do fuso certo (BST 07 UTC, GMT 08 UTC)', () => {
+    expect(active).toContain('t("Europe/London")-t("UTC")');
+    expect(active).toContain(`elif [ "$CRON" = '0 7 * * 1' ] && [ "$off" = 1 ]; then c=true`);
+    expect(active).toContain(`elif [ "$CRON" = '0 8 * * 1' ] && [ "$off" = 0 ]; then c=true`);
+    expect(active).toMatch(/needs: horario\n\s+if: needs\.horario\.outputs\.correr == 'true' && /);
+    // O job horario não recebe segredos nem Environment.
+    const horario = active.slice(active.indexOf('  horario:'), active.indexOf('  richmond:'));
+    expect(horario).not.toMatch(/secrets\.|environment:/);
+  });
+
+  it('agendado: sempre escrita com fontes=disponiveis (nunca a FiSH pelo GitHub)', () => {
+    expect(active).toContain("MODO: ${{ github.event_name == 'schedule' && 'escrita' || inputs.modo || 'escrita' }}");
+    expect(active).toContain("FONTES: ${{ github.event_name == 'schedule' && 'disponiveis' || inputs.fontes || 'disponiveis' }}");
   });
 
   it('permissões mínimas, Environment staging, só a main, sem concorrência', () => {
@@ -22,7 +36,7 @@ describe('workflow semanal de Richmond', () => {
     expect(active).not.toMatch(/write-all|contents: write|id-token/);
     expect(active).toMatch(/environment: staging/);
     expect(active).toMatch(/github\.ref == 'refs\/heads\/main'/);
-    expect(active).toMatch(/concurrency:\n {2}group: richmond-staging-ingest\n {2}cancel-in-progress: false/);
+    expect(active).toMatch(/concurrency:\n {6}group: richmond-staging-ingest\n {6}cancel-in-progress: false/);
   });
 
   it('projecto do staging fixo; nada da produção', () => {
@@ -53,7 +67,7 @@ describe('workflow semanal de Richmond', () => {
 
   it('fontes: disponiveis por omissão (FiSH pendente), passadas por env à simulação e à escrita', () => {
     expect(active).toMatch(/fontes:\n(?:\s+.*\n)*?\s+options: \[disponiveis, todas\]\n\s+default: disponiveis/);
-    expect(active).toContain("FONTES: ${{ inputs.fontes || 'disponiveis' }}");
+    expect(active).toContain("FONTES: ${{ github.event_name == 'schedule' && 'disponiveis' || inputs.fontes || 'disponiveis' }}");
     expect(active.match(/--fontes="\$FONTES"/g)).toHaveLength(2);
   });
 
