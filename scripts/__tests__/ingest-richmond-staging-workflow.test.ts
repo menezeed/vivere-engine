@@ -53,6 +53,10 @@ describe('workflow semanal de Richmond', () => {
     // Sem a chave: segue com "catálogo não verificado" (não falha).
     expect(step).toMatch(/if \[ -z "\$CATALOG_PROD_PUBLISHABLE_KEY" \]; then echo "ficheiro=" >> "\$GITHUB_OUTPUT"/);
     expect(active.match(/\[ -z "\$CATALOGO" \] \|\| args\+=\(--catalog="\$CATALOGO"\)/g)).toHaveLength(2);
+    // Consulta falhada: não aborta a recolha; segue sem catálogo (não verificado) e só usa o ficheiro em caso de sucesso.
+    expect(step).toMatch(/if npx tsx scripts\/catalog-snapshot\.ts --out="\$OUT\/catalogo-publicado\.json"; then\n\s+echo "ficheiro=\$OUT\/catalogo-publicado\.json" >> "\$GITHUB_OUTPUT"\n\s+else\n\s+echo "ficheiro=" >> "\$GITHUB_OUTPUT"/);
+    expect(step).toContain('NÃO VERIFICADA');
+    expect(step).not.toContain('continue-on-error');
   });
 
   it('reutiliza o comando validado; escrita só com --apply --confirm=staging depois da porta', () => {

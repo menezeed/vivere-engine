@@ -5,6 +5,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { SAME_PROJECT_LINK, type PromotionLinkColumns } from '../promotionLink.js';
 import type { IPublicVenueRepository } from '../interfaces.js';
 import type {
   PublishableVenue,
@@ -37,7 +38,15 @@ export function hasUsableCoordinates(v: { lat: unknown; lng: unknown } | null): 
 }
 
 export class PublicVenueRepository implements IPublicVenueRepository {
-  constructor(private readonly db: SupabaseClient) {}
+  /**
+   * `staging`: onde gravar a ligação de promoção. Por omissão, o mesmo cliente e
+   * as colunas da 0005 (publicação no próprio projecto). No publicador entre
+   * projectos: o cliente do STAGING e PRODUCTION_LINK (o `db` é o da produção).
+   */
+  constructor(
+    private readonly db: SupabaseClient,
+    private readonly staging: { readonly db: SupabaseClient; readonly link: PromotionLinkColumns } = { db, link: SAME_PROJECT_LINK },
+  ) {}
 
   async insert(venue: PublishableVenue, _runId: PublicationRunId): Promise<PublicVenueId> {
     const { data, error } = await this.db
@@ -96,10 +105,10 @@ export class PublicVenueRepository implements IPublicVenueRepository {
   }
 
   async linkToStaging(stagingVenueId: StagingVenueId, publicVenueId: PublicVenueId): Promise<void> {
-    const { error } = await this.db
+    const { error } = await this.staging.db
       .schema('staging')
       .from('venues_staging')
-      .update({ promoted_venue_id: publicVenueId })
+      .update({ [this.staging.link.venue]: publicVenueId })
       .eq('id', stagingVenueId);
 
     if (error) throw new Error(`PublicVenueRepository.linkToStaging: ${error.message}`);
