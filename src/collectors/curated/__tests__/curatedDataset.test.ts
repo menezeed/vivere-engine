@@ -3,7 +3,8 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseCuratedDataset, planFromCurated, occurrencesFor, recurrenceHint, factualDescription, type CuratedDataset, type CuratedItem } from '../curatedDataset';
+import { parseCuratedDataset, planFromCurated, occurrencesFor, recurrenceHint, recurrenceDetectionHint, factualDescription, type CuratedDataset, type CuratedItem } from '../curatedDataset';
+import { detectRecurrenceEn } from '../../../pipeline/stages/02-recurrence-detection/detectRecurrenceEn';
 import { main } from '../../../../scripts/ingest-curated';
 
 const REAL = JSON.parse(readFileSync(new URL('../richmond-curated-60plus.v1.json', import.meta.url), 'utf8')) as CuratedDataset;
@@ -114,8 +115,33 @@ describe('planFromCurated (dataset real)', () => {
       for (const snippet of [...src.audience_snippets, src.explicit_60plus_quote].filter(Boolean)) expect(i.description).not.toContain(snippet);
       expect(i.contact_email).toBeNull();
       expect(i.contact_phone).toBeNull();
-      expect(i.recurrence_text_hint).toMatch(/^(Every|Second)/);
+      expect(i.recurrence_text_hint).toMatch(/^(Weekly on|Second)/);
     }
+  });
+});
+
+describe('recorrência detectada (02-recurrence-detection, caminho EN)', () => {
+  // Antes: o hint era "Every Thursday" e as 4 séries da Greenwood ficavam sem recorrência no staging.
+  const p = planFromCurated(parseCuratedDataset(clone()), '2026-11-26');
+  const byId = new Map([...p.bySource.values()].flat().map((i) => [i.source_item_id, detectRecurrenceEn(i).recurrence]));
+  it('FLexercise: semanal, quinta (4), 14:15', () => {
+    expect(byId.get('series:flexercise-over-60s:thu:1415')).toMatchObject({ recurrence_type: 'weekly', recurrence_days: [4], recurrence_time: '14:15' });
+  });
+  it('todas as séries semanais gravadas ficam com tipo, dia e hora', () => {
+    expect(byId.size).toBe(4);
+    for (const r of byId.values()) {
+      expect(r.recurrence_type).toBe('weekly');
+      expect(r.recurrence_days).toHaveLength(1);
+      expect(r.recurrence_time).toMatch(/^\d{2}:\d{2}$/);
+    }
+  });
+  it('mensal por ordinal continua a ir para revisão (não inventa recorrência)', () => {
+    const r = detectRecurrenceEn({ recurrence_text_hint: recurrenceDetectionHint({ type: 'monthly_nth', days: ['wed'], nth: 2, start: '14:30', end: null }) } as never).recurrence;
+    expect(r.recurrence_type).toBeNull();
+    expect(r.review_reasons).toContain('recurrence_ordinal_month_not_representable');
+  });
+  it('a descrição continua com o texto natural ("Every Thursday")', () => {
+    expect(recurrenceDetectionHint({ type: 'weekly', days: ['thu'], start: '14:15', end: '15:15' })).toBe('Weekly on Thursday 14:15-15:15');
   });
 });
 

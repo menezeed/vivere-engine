@@ -155,6 +155,20 @@ export function recurrenceHint(s: CuratedItem['schedule']): string {
   return s.type === 'weekly' ? `Every ${days}` : `${NTH_EN[s.nth!]} ${days} of each month`;
 }
 
+/**
+ * Recorrência para o 02-recurrence-detection (caminho EN), com a frequência e a hora
+ * EXPLÍCITAS: o detector só aceita "weekly"/"monthly" e sinónimos e lê a hora do texto.
+ * "Every Thursday" (texto da descrição) não tem a palavra de frequência nem a hora, e
+ * deixava recurrence_type/days/time a null em todas as séries da curadoria.
+ * Mensal por ordinal continua não representável (o detector marca para revisão).
+ */
+export function recurrenceDetectionHint(s: CuratedItem['schedule']): string {
+  const time = `${s.start}${s.end ? `-${s.end}` : ''}`;
+  return s.type === 'weekly'
+    ? `Weekly on ${s.days.map(d => DAY_EN[d]).join(' and ')} ${time}`
+    : `${recurrenceHint(s)} ${time}`;
+}
+
 const BOOKING_EN: Record<CuratedItem['booking'], string> = {
   registration_required: 'Registration with the organiser is required.',
   booking_essential: 'Booking is essential.',
@@ -224,7 +238,7 @@ export function planFromCurated(ds: CuratedDataset, today: string, windowDays = 
       description: factualDescription(it, org.name),
       raw_category_text: null,
       occurrences,
-      recurrence_text_hint: recurrenceHint(it.schedule),
+      recurrence_text_hint: recurrenceDetectionHint(it.schedule),
       venue_mention: { raw_text: it.venue.name, raw_address_text: [it.venue.address, it.venue.postcode].filter(Boolean).join(', '), confidence_hint: 'explicit_name' },
       price_text: it.cost_text,
       is_free_hint: null,
