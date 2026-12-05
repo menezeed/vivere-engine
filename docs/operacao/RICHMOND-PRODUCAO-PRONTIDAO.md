@@ -85,11 +85,11 @@
 
 | # | Tipo | Bloqueio | Desbloqueio |
 |---|---|---|---|
-| 1 | **Infraestrutura (urgente)** | Às 12:00:57 de 05/12, o segredo `STAGING_SUPABASE_SERVICE_KEY` do Environment `staging` passou a conter uma chave **publishable**. O envGuard recusa-a (run 47517527410), por isso o cron de 07/12 vai falhar no preflight sem escrever nada. `PROD_CATALOG_PUBLISHABLE_KEY` **não existe**. | O PO repõe a chave de serviço do **staging** em `STAGING_SUPABASE_SERVICE_KEY` e cria `PROD_CATALOG_PUBLISHABLE_KEY` com a chave publishable da produção. Depois, uma simulação manual. |
+| 1 | **Infraestrutura (urgente)** | Às 12:00:57 de 05/12, o segredo `STAGING_SUPABASE_SERVICE_KEY` do Environment `staging` passou a conter uma chave **publishable**. O envGuard recusa-a (runs 47517527410 e 47519062597, esta já na main com o #78), por isso o cron de 07/12 vai falhar no preflight sem escrever nada. `PROD_CATALOG_PUBLISHABLE_KEY` **não existe**. | O PO repõe a chave de serviço do **staging** em `STAGING_SUPABASE_SERVICE_KEY` e cria `PROD_CATALOG_PUBLISHABLE_KEY` com a chave publishable da produção. Depois, uma simulação manual. |
 | 2 | **Migração** | 0032 por aplicar; o papel mínimo e as colunas de ligação estão só em rascunho (§5). | Janela com backup ≤ 24 h. Inclui alteração de RLS, que exige autorização explícita. |
 | 3 | **Infraestrutura** | Não existe credencial do papel `vivere_engine_publisher` nem Environment `production` com aprovador obrigatório. | Depois do bloqueio 2. |
 | 4 | **Código (pequeno, depois de 2–3)** | `publishToProduction()` está pronto e testado, mas não tem CLI, e `PRODUCTION_PUBLISH_ENABLED = false`. | PR de activação: CLI que monta os dois clientes a partir do Environment `production` e muda o interruptor. |
-| 5 | **Decisão humana** | Revisão das 148 em `pending_review`: os 6 duplicados da FiSH, o venue do Coffee Corner e as 133 da u3a. Só `confirmed_60plus` pode ser promovida. | Revisão no Admin. |
+| 5 | **Decisão humana** | Hoje há **0 publicáveis** (leitura de 05/12): 148 em `pending_review`, todas com venue `unresolved`, e só 1 com `confirmed_60plus`. Revisão das 148: os 6 duplicados da FiSH, o venue do Coffee Corner e as 133 da u3a. Só `confirmed_60plus` pode ser promovida. | Revisão no Admin. |
 | 6 | **Decisão humana** | Go/no-go da publicação UK e merge dos PRs. | PO. |
 | — | Independente | FiSH (403 e termos) e Age UK (termos). | Não bloqueiam as fontes disponíveis. |
 
@@ -106,7 +106,7 @@ Cada passo exige autorização própria. Um NO-GO em qualquer passo pára o plan
 | 4 | Credencial do papel no Environment `production`, com aprovador obrigatório diferente de quem dispara | Gate de alvo e credencial OK | Apagar o segredo do Environment |
 | 5 | PR de activação (CLI e interruptor); revisão de segurança | CI `success`; os testes `publishProduction.e2e` passam | Não fazer merge |
 | 6 | Revisão humana no Admin; o PO fixa a lista exacta (1 stagingId) | Pré-visualização = lista do PO; `promoted` + `confirmed_60plus` + coordenadas | Nada a reverter |
-| 7 | Primeira publicação (1 actividade), aprovada no Environment `production` | Produção: +1 em `public.activities` do produto UK, 33 legadas iguais; visível na app perto de Richmond | `rollbackProductionPublication()`: arquiva (`engine_status = archived`, `end_date` no passado) e não apaga |
+| 7 | Primeira publicação (1 actividade), aprovada no Environment `production` | `checkFirstPublication()` sem falhas (instantâneos só de leitura antes e depois): +1 linha UK activa e visível, venue a ≤ 15 km de Richmond, 33 legadas iguais, só a aprovada ligada, nenhuma decisão humana alterada | `rollbackProductionPublication()`: arquiva (`engine_status = archived`, `end_date` no passado) e não apaga |
 
 **Garantias em todos os passos:**
 - o cron do staging continua só a recolher (`pending_review`);

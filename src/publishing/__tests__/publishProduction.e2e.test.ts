@@ -13,6 +13,7 @@ import { executeApprovedPublication, publishToProduction, rollbackProductionPubl
 import { PublicActivityRepository } from '../repositories/impl/PublicActivityRepository';
 import { PublishableActivityRepository } from '../repositories/impl/PublishableActivityRepository';
 import { PRODUCTION_PUBLISHER_ROLE, type ProductionPublishGateInput } from '../productionPublishGates';
+import { checkFirstPublication } from '../firstPublicationAcceptance';
 
 const UK = 'vivere-60-plus-uk-test';
 const NOW = new Date('2026-12-07T09:00:00Z');
@@ -123,5 +124,49 @@ describe('publicador staging → produção (isolado)', () => {
     const out2 = await publishToProduction({ gates, approvedStagingIds: ['sa-ok', 'sa-promovida-nao-aprovada'], connect });
     expect(out2.status === 'refused' && out2.gates.falhas).toContain('lista aprovada pelo PO diferente da pré-visualização');
     expect(connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('aceitação da primeira publicação UK (1 actividade), sem executar nada real', () => {
+  const RICHMOND = { lat: 51.4613, lng: -0.3037 };
+  const snap = (w: ReturnType<typeof world>) => structuredClone({
+    activities: w.prod.rows('public.activities'), venues: w.prod.rows('public.venues'), staging: w.staging.rows('staging.activities_staging'),
+  });
+  const accept = (before: ReturnType<typeof snap>, after: ReturnType<typeof snap>) => checkFirstPublication({
+    before, after, productKey: UK, approvedStagingId: 'sa-ok', expectedLegacyCount: 33, centre: RICHMOND, radiusKm: 15, timeZone: 'Europe/London', now: NOW,
+  });
+
+  it('GO: +1 linha UK activa, visível, venue no raio de Richmond, 33 legadas iguais, só a aprovada ligada', async () => {
+    const w = world();
+    const before = snap(w);
+    await executeApprovedPublication(w.clients, UK, ['sa-ok'], () => NOW);
+    const r = accept(before, snap(w));
+    expect(r.falhas).toEqual([]);
+    expect(r.ok).toBe(true);
+  });
+
+  it('NO-GO: nada publicado, linha legada alterada, ou decisão humana mudada', async () => {
+    const w = world();
+    const before = snap(w);
+    expect(accept(before, snap(w)).falhas).toContain('esperada 1 linha nova em public.activities, encontradas 0');
+
+    await executeApprovedPublication(w.clients, UK, ['sa-ok'], () => NOW);
+    const after = snap(w);
+    after.activities[0] = { ...after.activities[0], title: 'mexido' };
+    after.staging[2] = { ...after.staging[2], proposal_status: 'promoted' };
+    const r = accept(before, after);
+    expect(r.ok).toBe(false);
+    expect(r.falhas).toEqual(expect.arrayContaining(['linha legado-1 foi alterada', 'decisão humana alterada em sa-pendente']));
+  });
+
+  it('NO-GO: venue fora do raio (ex.: Brasil) ou sem coordenadas', async () => {
+    const w = world();
+    const before = snap(w);
+    await executeApprovedPublication(w.clients, UK, ['sa-ok'], () => NOW);
+    const after = snap(w);
+    after.venues[0] = { ...after.venues[0], lat: -22.88, lng: -42.02 };
+    expect(accept(before, after).falhas.some((x) => x.startsWith('venue a '))).toBe(true);
+    after.venues[0] = { ...after.venues[0], lat: null, lng: null };
+    expect(accept(before, after).falhas).toContain('venue da linha nova sem coordenadas utilizáveis');
   });
 });

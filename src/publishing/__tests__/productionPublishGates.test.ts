@@ -91,3 +91,21 @@ describe('gates de publicação em produção (desactivados)', () => {
     expect(jwtRoleClaim('sb_publishable_x')).toBeNull();
   });
 });
+
+describe('nenhuma escrita na produção acessível', () => {
+  it('nenhum script, workflow ou módulo operacional importa o publicador de produção', async () => {
+    const { readdirSync, statSync } = await import('node:fs');
+    const root = join(__dirname, '..', '..', '..');
+    const files: string[] = [];
+    const walk = (d: string) => {
+      for (const n of readdirSync(d)) {
+        const p = join(d, n);
+        if (statSync(p).isDirectory()) { if (n !== '__tests__' && n !== 'node_modules') walk(p); }
+        else if (/\.(ts|mjs|js|ya?ml)$/.test(n)) files.push(p);
+      }
+    };
+    for (const d of ['src', 'scripts', join('.github', 'workflows')]) walk(join(root, d));
+    const importers = files.filter((p) => !p.endsWith('publishProduction.ts') && /publishProduction|executeApprovedPublication/.test(readFileSync(p, 'utf8')));
+    expect(importers).toEqual([]);
+  });
+});
