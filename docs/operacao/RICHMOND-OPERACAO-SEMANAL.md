@@ -162,10 +162,11 @@ Os campos opcionais `expect_new`, `expect_pending` e `expect_new_venues` funcion
 - Os ficheiros `relatorio.json`, `relatorio.md`, `resumo.*`, `checkpoint.json`, os CSV antes/depois e os logs ficam no artefacto `richmond-<modo>-<run>` durante 90 dias.
 - O job falha (e o GitHub envia email) se algum passo ou critério falhar.
 
-**Catálogo publicado no Actions:** não há instantâneo no runner, por isso a deduplicação contra a produção aparece como "não verificado".
-- Os itens já em staging continuam a ser saltados.
-- Uma série nova que duplique o catálogo entra em `pending_review` (não é publicada) e tem de ser rejeitada na revisão humana.
-- Para automatizar esta verificação é precisa uma credencial **só de leitura** da produção, com autorização própria.
+**Catálogo publicado no Actions** (05/12/2026, ver `RICHMOND-PRODUCAO-PRONTIDAO.md` §3):
+- Com o segredo `PROD_CATALOG_PUBLISHABLE_KEY` no Environment `staging`, o passo "Catálogo publicado" lê a produção **só com GET**, usando a chave **publishable/anon**. Chaves secretas são recusadas.
+- O instantâneo é passado com `--catalog`.
+- O relatório mostra, para revisão humana, os duplicados confirmados, prováveis e incertos, e as fontes não verificadas. Nada é apagado nem rejeitado.
+- Sem o segredo, a execução segue e marca "não verificado".
 
 **FiSH no GitHub Actions (run 47457657296, 05/12/2026):** o ICS (`https://www.fishhelp.org.uk/events/list/?ical=1`, GET, um pedido) devolve **HTTP 403** a partir dos runners do GitHub.
 - A partir de uma ligação residencial, o mesmo pedido devolve 200 `text/calendar` (Cloudflare), e o robots.txt continua a permitir esse URL.

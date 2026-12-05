@@ -1,6 +1,12 @@
 /**
  * Bloqueio de publicação internacional (piloto UK, 26/11/2026).
  *
+ * U8 (05/12/2026): a comparação de ocorrências passou a usar o fuso IANA do
+ * produto (productTimeZones.ts). A allowlist é agora a dos produtos COM fuso
+ * definido; vivere-60-plus-uk-test (Europe/London) entra. A publicação continua
+ * a exigir revisão humana (só proposal_status = promoted é lido) e a gate de
+ * elegibilidade 60+ da Review API. Histórico abaixo.
+ *
  * A publicação converte as horas locais das fontes com um deslocamento
  * fixo do Brasil (SOURCE_LOCAL_UTC_OFFSET = '-03:00', occurrenceSelection.ts)
  * e a vista active_activities usa America/Sao_Paulo (0029). Publicar um
@@ -11,13 +17,15 @@
  * Remover um produto desta lista NÃO é suficiente para o desbloquear:
  * U8 tem de substituir o deslocamento fixo primeiro.
  */
-export const PUBLISHABLE_PRODUCT_KEYS: ReadonlySet<string> = new Set(['vivere-60-mais']);
+import { PRODUCT_TIME_ZONES } from './productTimeZones.js';
+
+export const PUBLISHABLE_PRODUCT_KEYS: ReadonlySet<string> = new Set(Object.keys(PRODUCT_TIME_ZONES));
 
 export class InternationalPublicationBlockedError extends Error {
   constructor(productKey: string) {
     super(
       `publicação recusada para o produto "${productKey}": só ${[...PUBLISHABLE_PRODUCT_KEYS].join(', ')} ` +
-        'pode ser publicado até U8 (fuso horário por região) estar implementado e validado',
+        'pode ser publicado: produto sem fuso horário definido (U8, productTimeZones.ts)',
     );
     this.name = 'InternationalPublicationBlockedError';
   }

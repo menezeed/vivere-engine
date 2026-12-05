@@ -35,22 +35,28 @@
  */
 
 import type { ActivityOccurrence } from '../types/domain.js';
+import { DEFAULT_SOURCE_TIME_ZONE, zonedLocalToUtc } from '../productTimeZones.js';
 
-/** Deslocamento UTC da hora local das fontes actuais (America/Sao_Paulo, sem horário de verão). */
+/**
+ * Deslocamento UTC das fontes do Brasil (America/Sao_Paulo, sem horário de verão).
+ * U8 (05/12/2026): a comparação usa o fuso IANA do produto (productTimeZones.ts);
+ * para America/Sao_Paulo o resultado é o mesmo que com este deslocamento.
+ */
 export const SOURCE_LOCAL_UTC_OFFSET = '-03:00';
 
 /**
  * Instante REAL em que a ocorrência deixa de ser futura (só para comparar
  * com asOf). Com hora: início local. Só data: fim do dia local.
  */
-export function occurrenceComparisonInstant(occurrence: ActivityOccurrence): Date {
+export function occurrenceComparisonInstant(occurrence: ActivityOccurrence, timeZone: string = DEFAULT_SOURCE_TIME_ZONE): Date {
   if (occurrence.time === null) {
     // Último milissegundo do dia local (revisão r0: 23:59:59.000 deixava
-    // de fora os 999 ms finais). Equivale a "antes da meia-noite seguinte".
-    const startOfDay = new Date(`${occurrence.date}T00:00:00${SOURCE_LOCAL_UTC_OFFSET}`).getTime();
-    return new Date(startOfDay + 24 * 60 * 60 * 1000 - 1);
+    // de fora os 999 ms finais). Equivale a "antes da meia-noite seguinte"
+    // (meia-noite seguinte calculada no fuso: dias de 23 h/25 h na mudança de hora).
+    const next = new Date(Date.parse(`${occurrence.date}T12:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    return new Date(zonedLocalToUtc(next, '00:00', timeZone).getTime() - 1);
   }
-  return new Date(`${occurrence.date}T${occurrence.time}:00${SOURCE_LOCAL_UTC_OFFSET}`);
+  return zonedLocalToUtc(occurrence.date, occurrence.time, timeZone);
 }
 
 /**
@@ -71,9 +77,10 @@ function storedDateTime(occurrence: ActivityOccurrence): Date {
 export function selectNextOccurrence(
   occurrences: readonly ActivityOccurrence[],
   asOf: Date,
+  timeZone: string = DEFAULT_SOURCE_TIME_ZONE,
 ): ActivityOccurrence | null {
   const future = occurrences
-    .map(occurrence => ({ occurrence, dateTime: occurrenceComparisonInstant(occurrence) }))
+    .map(occurrence => ({ occurrence, dateTime: occurrenceComparisonInstant(occurrence, timeZone) }))
     .filter(entry => entry.dateTime.getTime() >= asOf.getTime())
     .sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
 

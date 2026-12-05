@@ -18,7 +18,7 @@
  * Se as leituras não tiverem corrido, a ligação fica NAO_CONFIRMADA.
  */
 import { SUPABASE_PROJECT_REFS, supabaseUrlFor } from '../config/environments';
-import type { RunSummary } from './richmondWeeklyReport';
+import type { CatalogDuplicateLevels, RunSummary } from './richmondWeeklyReport';
 import type { StagingComparison } from './stagingCheckpoint';
 
 export const STAGING_REF = SUPABASE_PROJECT_REFS.staging;
@@ -71,6 +71,8 @@ export interface WeeklyRunReport {
   readonly ja_em_staging: number | null;
   readonly duplicados_catalogo: number | null;
   readonly catalogo_verificado: boolean;
+  /** Sinalização para revisão humana (nunca apaga nem rejeita): confirmados, prováveis, incertos, fontes não verificadas. */
+  readonly catalogo_niveis: CatalogDuplicateLevels | null;
   readonly duplicados_staging: number | null;
   readonly pendentes: number | null;
   readonly venues_novos: number | null;
@@ -109,6 +111,7 @@ export function buildWeeklyRunReport(input: {
     ja_em_staging: resumo?.totais.ja_em_staging ?? null,
     duplicados_catalogo: resumo?.totais.duplicados_catalogo ?? null,
     catalogo_verificado: !!resumo && resumo.catalogo !== 'não verificado',
+    catalogo_niveis: resumo?.duplicados_catalogo_niveis ?? null,
     duplicados_staging: dupStaging,
     pendentes: k?.comparacao?.pending_after ?? resumo?.totais.pending_review ?? null,
     venues_novos: k?.comparacao_venues?.added.length ?? null,
@@ -130,6 +133,7 @@ export function renderWeeklyRunReport(r: WeeklyRunReport): string {
     '|---|---|---|---|---|---|---|---|---|',
     `| ${show(r.recolhidos)} | ${show(r.novos)}${r.novos_sao_previsao ? ' (previsão)' : ''} | ${show(r.ja_em_staging)} | ${show(r.duplicados_catalogo)}${r.catalogo_verificado ? '' : ' (catálogo não verificado)'} | ${show(r.duplicados_staging)} | ${show(r.pendentes)} | ${show(r.venues_novos)} | ${show(r.decisoes_humanas_alteradas)} | ${r.erros.length} |`,
     '',
+    ...(r.catalogo_niveis ? [`**Catálogo publicado** (só sinaliza para revisão humana; nada é apagado nem rejeitado): confirmados ${r.catalogo_niveis.confirmados} · prováveis ${r.catalogo_niveis.provaveis} · incertos ${r.catalogo_niveis.incertos} · não verificadas: ${r.catalogo_niveis.fontes_nao_verificadas.join(', ') || 'nenhuma'}`, ''] : []),
     ...(r.fontes_pendentes.length ? [`**PENDENTE (não executada nesta execução):** ${r.fontes_pendentes.join(', ')}. O resultado só vale para as fontes seleccionadas; as linhas já em staging destas fontes não foram tocadas.`, ''] : []),
     ...(r.fontes_com_falha.length ? [`**Fontes com falha:** ${r.fontes_com_falha.join(', ')}. As outras fontes correram; as linhas já em staging destas fontes não foram tocadas.`, ''] : []),
     ...(r.erros.length ? ['**Erros**', ...r.erros.map((e) => `- ${e}`), ''] : []),
