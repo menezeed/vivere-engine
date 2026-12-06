@@ -5,7 +5,7 @@
  *   staging; colunas da 0005 com FK da 0016.
  * - PRODUCTION_LINK (publicador entre projectos, preparado e desactivado): o
  *   id público é da PRODUÇÃO, por isso vive em colunas próprias sem FK
- *   (rascunho docs/operacao/rascunhos/STAGING-ligacao-promocao-entre-projectos).
+ *   (migração db/migrations/0034_staging_promocao_ids_producao.sql).
  *
  * Os nomes vêm só desta allowlist (nunca de input), e o código lê sempre o
  * valor com o alias canónico, para que o mapeamento das linhas não mude.
