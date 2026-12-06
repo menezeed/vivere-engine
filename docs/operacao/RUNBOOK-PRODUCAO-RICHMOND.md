@@ -133,7 +133,8 @@ Candidata: `7430d092-eef9-49c2-982c-633c7579f895`, "FLexercise Over 60s" (Greenw
 ## Fase G — Primeira publicação (1 actividade)
 
 1. **Pré-check:** simulação nova → `linhas=44 legadas=43 sha256=cde0b9df…ce5d2`.
-2. **Execução:** primeiro `modo=verificar`, depois `modo=publicar`, com os mesmos valores. Dispara quem NÃO é o aprovador; o PO aprova no Environment:
+2. **Execução:** primeiro `modo=verificar`, depois `modo=publicar`, com os mesmos valores. Dispara quem NÃO é o aprovador; o PO aprova no Environment.
+   **Administrador único** (`menezeed` dispara e aprova): acrescentar à mão `-f autoaprovacao='AUTORIZO PUBLICAR COMO ADMINISTRADOR UNICO'`. Sem a frase exacta, ou noutra conta, o gate de segregação recusa; todos os outros gates mantêm-se.
    ```
    gh workflow run publish-production.yml --ref main -f modo=verificar      -f staging_ids='["7430d092-eef9-49c2-982c-633c7579f895"]' -f expected_count=1 -f max_activities=1      -f simulacao_run_id=<run do pré-check> -f backup_fim_utc=<fim do dump>      -f backup_manifesto_sha256=<sha do manifesto> -f backup_restauro_aceite=true -f expected_legacy=43
    ```

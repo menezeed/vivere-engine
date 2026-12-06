@@ -2,7 +2,10 @@ name: Publicação em produção (manual, aprovada)
 
 # Fase E/G do RUNBOOK-PRODUCAO-RICHMOND. SÓ manual (workflow_dispatch), SÓ a partir
 # da main e SÓ no Environment `production`: o job espera a aprovação de um revisor
-# do Environment, que tem de ser outra pessoa (Prevent self-review + gate de segregação).
+# do Environment, que tem de ser outra pessoa (gate de segregação). Excepção do
+# administrador único (menezeed): pode disparar e aprovar, só escrevendo à mão no
+# input autoaprovacao a frase "AUTORIZO PUBLICAR COMO ADMINISTRADOR UNICO" (sem
+# valor por omissão); a aprovação no Environment e todos os outros gates mantêm-se.
 # Nada é agendado. O publicador lê a fila revista no STAGING e escreve na PRODUÇÃO com
 # o papel vivere_engine_publisher (PROD_PUBLISHER_JWT); nunca service_role.
 #
@@ -50,6 +53,10 @@ on:
         description: 'Linhas legadas esperadas na produção (aceitação da 1.ª publicação)'
         type: string
         default: '43'
+      autoaprovacao:
+        description: 'Só o administrador único, se disparar e aprovar: escrever AUTORIZO PUBLICAR COMO ADMINISTRADOR UNICO (vazio = segregação normal)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -78,6 +85,7 @@ jobs:
       BACKUP_MANIFESTO_SHA256: ${{ inputs.backup_manifesto_sha256 }}
       BACKUP_RESTAURO_ACEITE: ${{ inputs.backup_restauro_aceite }}
       EXPECTED_LEGACY: ${{ inputs.expected_legacy }}
+      AUTOAPROVACAO: ${{ inputs.autoaprovacao }}
       TRIGGERED_BY: ${{ github.triggering_actor }}
       ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
       # Leitura da fila: staging fixo (o envGuard só aceita este URL e recusa a produção).
@@ -109,7 +117,7 @@ jobs:
           [ -n "$S1" ] || { echo "::error::STAGING_SUPABASE_SERVICE_KEY em falta"; exit 1; }
           [ -n "$S2" ] || { echo "::error::PROD_PUBLISHER_JWT em falta no Environment production"; exit 1; }
           [ -n "$S3" ] || { echo "::error::PROD_CATALOG_PUBLISHABLE_KEY em falta"; exit 1; }
-          echo "modo=$MODO; lista=$STAGING_IDS; esperado=$EXPECTED_COUNT; limite=$MAX_ACTIVITIES; segredos presentes (valores não mostrados)"
+          echo "modo=$MODO; lista=$STAGING_IDS; esperado=$EXPECTED_COUNT; limite=$MAX_ACTIVITIES; autoaprovacao=${AUTOAPROVACAO:-(não declarada)}; disparou=$TRIGGERED_BY; segredos presentes (valores não mostrados)"
 
       - name: Gate 1 e segregação (CI da main neste commit; aprovador do Environment)
         id: contexto
