@@ -68,8 +68,8 @@
 |---|---|---|
 | 0033 `activity_eligibility_reviews` | Só staging, já aplicada | Sim, e já está. **Não aplicar na produção**: a revisão vive no staging. |
 | 0032 `prod_least_privilege_catalog_favorites` | Só produção, não aplicada | **Não** para a recolha nem para a deduplicação. Tem janela própria (backup ≤ 24 h; plano em `reviews/2026-12-04-PLANO-0032-0033.md`). Deve correr antes de criar qualquer papel de escrita do Engine na produção (§6). |
-| Nova (rascunho) | Produção | Papel mínimo `vivere_engine_publisher` em `public.activities`/`venues` (§8): `rascunhos/PROD-papel-publicador.RASCUNHO.sql`, com rollback. **Não aplicada.** |
-| Nova (rascunho, só para o publicador entre projectos) | Staging | Colunas `promoted_prod_*_id` sem FK, porque as FK da 0016 apontam para o próprio projecto (§8): `rascunhos/STAGING-ligacao-promocao-entre-projectos.RASCUNHO.sql`. **Não aplicada.** |
+| 0035 | Produção | Papel mínimo `vivere_engine_publisher` em `public.activities`/`venues` (§8): `db/migrations/0035_prod_papel_publicador.sql`, com rollback. **Não aplicada.** |
+| 0034 | Staging | Colunas `promoted_prod_*_id` sem FK, porque as FK da 0016 apontam para o próprio projecto (§8): `db/migrations/0034_staging_promocao_ids_producao.sql`. **Não aplicada.** |
 | Nova (opcional) | Produção | Filtro de data por região em `active_activities` (§4). |
 
 **Compatibilidade:**
@@ -105,7 +105,7 @@ Cada passo exige autorização própria. Um NO-GO em qualquer passo pára o plan
 | 0 | Repor os segredos (bloqueio 1). Depois: `gh workflow run ingest-richmond-staging.yml --ref main -f modo=simulacao -f fontes=disponiveis` | Run verde; o relatório mostra o catálogo verificado (não "não verificado") e 0 novos | Corrigir o segredo; nada foi escrito |
 | 1 | Merge do PR de preparação | CI `success` na `main` (skipped não conta) | `git revert -m 1 <merge>` |
 | 2 | Janela da 0032 (`reviews/2026-12-04-PLANO-0032-0033.md`): pré-check `db/audit/grants-audit.readonly.sql` → backup v5 ≤ 24 h verificado → SQL da 0032 numa transacção → auditoria depois → smoke de 3 passos | Verificação embutida OK; app e admin funcionam | `0032_prod_least_privilege_catalog_favorites.rollback.sql` |
-| 3 | Promover os rascunhos a migrações numeradas (0034 produção: papel; 0035 staging: colunas). Testar no staging primeiro; depois aplicar na produção com backup ≤ 24 h | `has_table_privilege('vivere_engine_publisher','public.activities','DELETE') = false`; `anon` continua só com SELECT; `pg_has_role('authenticator','vivere_engine_publisher','MEMBER')`; 44 linhas intactas (impressão digital no runbook) | Rollback no fim de cada rascunho |
+| 3 | Migrações numeradas (0034 staging: colunas; 0035 produção: papel). Testar no staging primeiro; depois aplicar na produção com backup ≤ 24 h | `has_table_privilege('vivere_engine_publisher','public.activities','DELETE') = false`; `anon` continua só com SELECT; `pg_has_role('authenticator','vivere_engine_publisher','MEMBER')`; 44 linhas intactas (impressão digital no runbook) | `0034_…rollback.sql` / `0035_…rollback.sql` |
 | 4 | Credencial do papel no Environment `production`, com aprovador obrigatório diferente de quem dispara | Gate de alvo e credencial OK | Apagar o segredo do Environment |
 | 5 | PR de activação (CLI e interruptor); revisão de segurança | CI `success`; os testes `publishProduction.e2e` passam | Não fazer merge |
 | 6 | Revisão humana no Admin; o PO fixa a lista exacta (1 stagingId) | Pré-visualização = lista do PO; `promoted` + `confirmed_60plus` + coordenadas | Nada a reverter |
@@ -151,6 +151,6 @@ Cada passo exige autorização própria. Um NO-GO em qualquer passo pára o plan
 
 **Testes isolados:**
 - `publishProduction.e2e`: dois clientes em memória e repositórios reais. Publica só a aprovada; na produção só há inserts em activities/venues; as 33 legadas ficam intactas; a ligação vai para as colunas sem FK; é idempotente; o rollback arquiva; com o interruptor desligado recusa sem `connect`.
-- `productionDraftMigrations`: as colunas concedidas cobrem exactamente o que os repositórios escrevem; sem DELETE/TRUNCATE; rascunhos fora de `db/migrations`.
+- `productionDraftMigrations`: as colunas concedidas cobrem exactamente o que os repositórios escrevem; sem DELETE/TRUNCATE; 0034/0035 numeradas com rollback; a 0035 aborta sem a 0032 ou com o papel já existente.
 
 **Autenticação do papel:** o código usa clientes PostgREST (supabase-js), por isso a credencial é um JWT com `role = vivere_engine_publisher` e `ref` da produção. O gate lê a claim sem a imprimir.

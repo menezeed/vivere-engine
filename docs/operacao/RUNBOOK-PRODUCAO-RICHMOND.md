@@ -61,11 +61,11 @@ A 0033 **não** se aplica na produção: vive só no staging e já está aplicad
 
 ## Fase C — Papel do publicador (produção) e colunas de ligação (staging)
 
-Promover os dois rascunhos a migrações numeradas num PR próprio, que exige autorização de merge e de RLS:
+Os dois rascunhos são agora as migrações numeradas 0034 e 0035 (PR da Fase C; merge e RLS com autorização do PO):
 
-- `docs/operacao/rascunhos/STAGING-ligacao-promocao-entre-projectos.RASCUNHO.sql` → **staging primeiro**.
+- `db/migrations/0034_staging_promocao_ids_producao.sql` → **staging primeiro**.
   - **Pós-check:** `promoted_prod_activity_id` e `promoted_prod_venue_id` existem, sem FK.
-- `docs/operacao/rascunhos/PROD-papel-publicador.RASCUNHO.sql` → produção, depois da 0032 e com backup ≤ 24 h.
+- `db/migrations/0035_prod_papel_publicador.sql` → produção, depois da 0032 e com backup ≤ 24 h.
   - **Pré-check:** `select 1 from pg_roles where rolname = 'vivere_engine_publisher'` devolve 0 linhas.
   - **Pós-check (só leitura):**
     ```sql
@@ -75,7 +75,7 @@ Promover os dois rascunhos a migrações numeradas num PR próprio, que exige au
            pg_has_role('authenticator','vivere_engine_publisher','MEMBER')               as postgrest; -- true
     ```
     Depois: `anon` continua só com SELECT (auditoria de grants), e numa simulação nova `linhas=44 legadas=43` com o mesmo sha256.
-  - **Rollback:** o bloco comentado no fim do rascunho (políticas → revoke → `revoke … from authenticator` → drop role).
+  - **Rollback:** `db/migrations/0035_prod_papel_publicador.rollback.sql` (políticas → revoke → `revoke … from authenticator` → drop role).
 
 ## Fase D — Credencial e Environment `production` (só o PO)
 
