@@ -102,6 +102,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<number
     maxActivities,
     approvedBy: env['APPROVED_BY']?.trim() || null,
     triggeredBy: need(env, 'TRIGGERED_BY'),
+    selfApprovalAck: env['AUTOAPROVACAO']?.trim() || null,
     readUrl: need(env, 'SUPABASE_URL'),
     writeUrl: supabaseUrlFor('production'),
     writeRole: jwtRoleClaim(jwt),

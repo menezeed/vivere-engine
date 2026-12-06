@@ -54,7 +54,7 @@ describe('pré-visualização e gates', () => {
     evaluateProductionPublishGates({
       productKey: UK, ci: { onMain: true, conclusion: 'success' }, weeklyRun,
       backup: { verified: true, takenAt: new Date('2026-12-07T02:00:00Z') }, preview, expectedCountByPO: 1,
-      firstPublication: true, maxActivities: 1, approvedBy: 'po', triggeredBy: 'operador',
+      firstPublication: true, maxActivities: 1, approvedBy: 'po', triggeredBy: 'operador', selfApprovalAck: null,
       readUrl: 'https://jvtcgomwbfojsttepcfc.supabase.co', writeUrl: 'https://ccpqngyupukdefaqvzgl.supabase.co',
       writeRole: PRODUCTION_PUBLISHER_ROLE, now: NOW,
     });

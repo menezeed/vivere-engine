@@ -13,7 +13,10 @@
  *   - ESCRITA no catálogo: papel mínimo `vivere_engine_publisher` na produção
  *     (migração 0035, aplicada a 06/12/2026), nunca service_role;
  *   - quem aprova a execução (aprovador do Environment `production`) não é quem a
- *     dispara.
+ *     dispara. Única excepção: o administrador único (SINGLE_ADMIN_LOGIN) pode
+ *     disparar e aprovar, só com a frase SELF_APPROVAL_PHRASE escrita à mão na
+ *     execução; continua a exigir a aprovação registada no Environment e todos os
+ *     outros gates.
  *
  * Desactivar: PRODUCTION_PUBLISH_ENABLED = false, por PR. Uma variável de
  * ambiente nunca o activa nem desactiva.
@@ -31,6 +34,11 @@ export const PRODUCTION_PUBLISHER_ROLE = 'vivere_engine_publisher';
 export const FIRST_PUBLICATION_LIMIT = 1;
 
 export const MAX_BACKUP_AGE_HOURS = 24;
+
+/** Única conta que pode disparar e aprovar a mesma execução (o Vivere tem um só administrador). */
+export const SINGLE_ADMIN_LOGIN = 'menezeed';
+/** Autorização manual explícita da auto-aprovação; nunca tem valor por omissão. */
+export const SELF_APPROVAL_PHRASE = 'AUTORIZO PUBLICAR COMO ADMINISTRADOR UNICO';
 
 export interface PreviewItem {
   readonly stagingId: string;
@@ -62,6 +70,8 @@ export interface ProductionPublishGateInput {
   /** Segregação: quem aprovou o Environment `production` e quem disparou. */
   readonly approvedBy: string | null;
   readonly triggeredBy: string;
+  /** Frase escrita à mão por quem dispara; só conta se for exactamente SELF_APPROVAL_PHRASE. */
+  readonly selfApprovalAck: string | null;
   /** Alvo: só nomes/URLs, nunca valores de chaves. */
   readonly readUrl: string;
   readonly writeUrl: string;
@@ -117,7 +127,10 @@ export function evaluateProductionPublishGates(i: ProductionPublishGateInput): G
 
   // Segregação de funções
   if (!i.approvedBy) f.push('segregação: sem aprovador humano registado');
-  else if (i.approvedBy === i.triggeredBy) f.push('segregação: quem aprova não pode ser quem dispara');
+  else if (i.approvedBy === i.triggeredBy) {
+    if (i.selfApprovalAck !== SELF_APPROVAL_PHRASE) f.push('segregação: quem aprova não pode ser quem dispara');
+    else if (i.approvedBy !== SINGLE_ADMIN_LOGIN) f.push(`segregação: auto-aprovação só para o administrador único (${SINGLE_ADMIN_LOGIN})`);
+  }
 
   // Alvo: lê do staging, escreve na produção, com o papel mínimo.
   if (i.readUrl !== supabaseUrlFor('staging')) f.push('alvo: a leitura da fila revista tem de ser o staging');

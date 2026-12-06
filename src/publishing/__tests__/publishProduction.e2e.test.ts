@@ -12,7 +12,7 @@ import { MemoryDb } from './fakes/memorySupabase';
 import { executeApprovedPublication, publishToProduction, rollbackProductionPublication } from '../publishProduction';
 import { PublicActivityRepository } from '../repositories/impl/PublicActivityRepository';
 import { PublishableActivityRepository } from '../repositories/impl/PublishableActivityRepository';
-import { PRODUCTION_PUBLISHER_ROLE, type ProductionPublishGateInput } from '../productionPublishGates';
+import { PRODUCTION_PUBLISHER_ROLE, SELF_APPROVAL_PHRASE, SINGLE_ADMIN_LOGIN, type ProductionPublishGateInput } from '../productionPublishGates';
 import { checkFirstPublication } from '../firstPublicationAcceptance';
 
 const UK = 'vivere-60-plus-uk-test';
@@ -114,7 +114,7 @@ describe('publicador staging → produção (isolado)', () => {
       weeklyRun: { resultado: 'OK', catalogo: 'catalogo-publicado.json', confirmadosEntrePromovidas: 0 },
       backup: { verified: true, takenAt: new Date('2026-12-07T02:00:00Z') },
       preview: [{ stagingId: 'sa-ok', productKey: UK, proposalStatus: 'promoted', eligibility: 'confirmed_60plus', venueHasCoordinates: true }],
-      expectedCountByPO: 1, firstPublication: true, maxActivities: 1, approvedBy: 'po', triggeredBy: 'operador',
+      expectedCountByPO: 1, firstPublication: true, maxActivities: 1, approvedBy: 'po', triggeredBy: 'operador', selfApprovalAck: null,
       readUrl: 'https://jvtcgomwbfojsttepcfc.supabase.co', writeUrl: 'https://ccpqngyupukdefaqvzgl.supabase.co',
       writeRole: PRODUCTION_PUBLISHER_ROLE, now: NOW,
     };
@@ -130,6 +130,19 @@ describe('publicador staging → produção (isolado)', () => {
     expect(ok.status).toBe('published');
     expect(ok.status === 'published' && ok.summary.metrics).toMatchObject({ activitiesPublished: 1, venuesPublished: 1 });
     expect(w.prod.rows('public.activities')).toHaveLength(34);
+
+    // Administrador único: dispara e aprova só com a frase; publica uma vez e nunca duplica.
+    const self = { ...gates, triggeredBy: SINGLE_ADMIN_LOGIN, approvedBy: SINGLE_ADMIN_LOGIN };
+    const semFrase = await publishToProduction({ gates: self, approvedStagingIds: ['sa-ok'], connect });
+    expect(semFrase.status === 'refused' && semFrase.gates.falhas).toEqual(['segregação: quem aprova não pode ser quem dispara']);
+    expect(connect).not.toHaveBeenCalled();
+    const w2 = world();
+    const comFrase = { ...self, selfApprovalAck: SELF_APPROVAL_PHRASE };
+    const pub = await publishToProduction({ gates: comFrase, approvedStagingIds: ['sa-ok'], connect: async () => w2.clients, clock: () => NOW });
+    expect(pub.status === 'published' && pub.summary.metrics?.activitiesPublished).toBe(1);
+    const again = await publishToProduction({ gates: comFrase, approvedStagingIds: ['sa-ok'], connect: async () => w2.clients, clock: () => NOW });
+    expect(again.status === 'published' && again.summary.metrics?.activitiesPublished).toBe(0);
+    expect(w2.prod.rows('public.activities')).toHaveLength(34);
   });
 });
 
