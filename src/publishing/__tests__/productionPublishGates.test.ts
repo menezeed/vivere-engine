@@ -1,5 +1,5 @@
 /**
- * Gates da futura publicação em produção (preparados, desactivados).
+ * Gates da publicação em produção (activados na Fase E por PR autorizado).
  * Puro: sem rede, sem BD, sem chaves reais (JWT sintéticos gerados no teste).
  */
 import { describe, it, expect } from 'vitest';
@@ -12,7 +12,6 @@ import {
 
 const UK = 'vivere-60-plus-uk-test';
 const NOW = new Date('2026-12-07T12:00:00Z');
-const DESACTIVADO = 'desactivado: PRODUCTION_PUBLISH_ENABLED = false (exige PR autorizado pelo PO)';
 
 function good(over: Partial<ProductionPublishGateInput> = {}): ProductionPublishGateInput {
   return {
@@ -28,10 +27,11 @@ function good(over: Partial<ProductionPublishGateInput> = {}): ProductionPublish
   };
 }
 
-describe('gates de publicação em produção (desactivados)', () => {
-  it('está desactivado no código: mesmo com todos os gates cumpridos, ok = false', () => {
-    expect(PRODUCTION_PUBLISH_ENABLED).toBe(false);
-    expect(evaluateProductionPublishGates(good())).toEqual({ ok: false, falhas: [DESACTIVADO] });
+describe('gates de publicação em produção (activados)', () => {
+  it('activado no código: com todos os gates cumpridos, ok = true; qualquer falha recusa', () => {
+    expect(PRODUCTION_PUBLISH_ENABLED).toBe(true);
+    expect(evaluateProductionPublishGates(good())).toEqual({ ok: true, falhas: [] });
+    expect(evaluateProductionPublishGates(good({ approvedBy: null })).ok).toBe(false);
   });
 
   it('nenhuma variável de ambiente o activa', () => {
@@ -40,7 +40,7 @@ describe('gates de publicação em produção (desactivados)', () => {
     expect(src).not.toMatch(/createClient|fetch\(|\.insert\(|\.update\(/);
   });
 
-  const extra = (over: Partial<ProductionPublishGateInput>) => evaluateProductionPublishGates(good(over)).falhas.filter((x) => x !== DESACTIVADO);
+  const extra = (over: Partial<ProductionPublishGateInput>) => evaluateProductionPublishGates(good(over)).falhas;
 
   it('gate 1: CI skipped ou fora da main não conta como aprovado', () => {
     expect(extra({ ci: { onMain: true, conclusion: 'skipped' } })).toEqual(['gate 1: CI skipped (só success conta)']);
@@ -92,8 +92,8 @@ describe('gates de publicação em produção (desactivados)', () => {
   });
 });
 
-describe('nenhuma escrita na produção acessível', () => {
-  it('nenhum script, workflow ou módulo operacional importa o publicador de produção', async () => {
+describe('escrita na produção: um único ponto de entrada', () => {
+  it('só scripts/publish-production.ts importa o publicador de produção, e só o workflow manual o corre', async () => {
     const { readdirSync, statSync } = await import('node:fs');
     const root = join(__dirname, '..', '..', '..');
     const files: string[] = [];
@@ -105,7 +105,18 @@ describe('nenhuma escrita na produção acessível', () => {
       }
     };
     for (const d of ['src', 'scripts', join('.github', 'workflows')]) walk(join(root, d));
+    const rel = (p: string) => p.slice(root.length + 1).replace(/\\/g, '/');
     const importers = files.filter((p) => !p.endsWith('publishProduction.ts') && /publishProduction|executeApprovedPublication/.test(readFileSync(p, 'utf8')));
-    expect(importers).toEqual([]);
+    expect(importers.map(rel)).toEqual(['scripts/publish-production.ts']);
+    const runners = files.filter((p) => /\.ya?ml$/.test(p) && /publish-production\.ts/.test(readFileSync(p, 'utf8'))).map(rel);
+    expect(runners).toEqual(['.github/workflows/publish-production.yml']);
+    // O workflow é só manual, só da main e espera a aprovação do Environment production.
+    const wf = readFileSync(join(root, '.github', 'workflows', 'publish-production.yml'), 'utf8').replace(/\r\n/g, '\n');
+    expect(wf).not.toMatch(/^\s*(schedule|push|pull_request|workflow_run):/m);
+    expect(wf).toMatch(/^\s*environment: production$/m);
+    expect(wf).toContain("github.ref == 'refs/heads/main'");
+    // Só estes segredos; nunca uma service_role da produção.
+    expect([...new Set([...wf.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]))].sort())
+      .toEqual(['PROD_CATALOG_PUBLISHABLE_KEY', 'PROD_PUBLISHER_JWT', 'STAGING_SUPABASE_SERVICE_KEY']);
   });
 });

@@ -1,27 +1,28 @@
 /**
- * Caminho de escrita na PRODUÇÃO: gates objectivos (PREPARADO, DESACTIVADO).
+ * Caminho de escrita na PRODUÇÃO: gates objectivos (ACTIVADO na Fase E do
+ * RUNBOOK-PRODUCAO-RICHMOND, por PR autorizado pelo PO).
  *
- * Este módulo NÃO escreve, não cria clientes e não faz pedidos de rede. Não
- * está ligado a nenhum comando (publish.ts continua a usar só o staging pelo
- * envGuard). Serve para que a futura fase de publicação em produção tenha de
- * passar TODOS os gates abaixo, avaliados em conjunto e a falhar fechado.
+ * Este módulo NÃO escreve, não cria clientes e não faz pedidos de rede. O único
+ * comando que o usa é scripts/publish-production.ts, só no workflow manual
+ * publish-production.yml (Environment `production`, com aprovação humana);
+ * publish.ts continua a usar só o staging pelo envGuard. Toda a publicação em
+ * produção tem de passar TODOS os gates abaixo, avaliados em conjunto e a falhar fechado.
  *
  * Segregação de permissões (desenho em docs/operacao/RICHMOND-PRODUCAO-PRONTIDAO.md §8):
  *   - LEITURA da fila revista: staging (envGuard actual, inalterado);
  *   - ESCRITA no catálogo: papel mínimo `vivere_engine_publisher` na produção
- *     (rascunho de migração, NÃO aplicado), nunca service_role;
+ *     (migração 0035, aplicada a 06/12/2026), nunca service_role;
  *   - quem aprova a execução (aprovador do Environment `production`) não é quem a
  *     dispara.
  *
- * Activar exige mudar PRODUCTION_PUBLISH_ENABLED por PR revisto e autorizado
- * pelo PO, depois dos bloqueios 1–3 resolvidos. Uma variável de ambiente nunca
- * o activa.
+ * Desactivar: PRODUCTION_PUBLISH_ENABLED = false, por PR. Uma variável de
+ * ambiente nunca o activa nem desactiva.
  */
 import { SUPABASE_PROJECT_REFS, supabaseUrlFor } from '../config/environments.js';
 import { PRODUCT_TIME_ZONES } from './productTimeZones.js';
 
 /** Interruptor de código. Só um PR autorizado o muda; nenhum env o sobrepõe. */
-export const PRODUCTION_PUBLISH_ENABLED = false as const;
+export const PRODUCTION_PUBLISH_ENABLED: boolean = true;
 
 /** Papel Postgres mínimo previsto para a escrita do Engine na produção. */
 export const PRODUCTION_PUBLISHER_ROLE = 'vivere_engine_publisher';
