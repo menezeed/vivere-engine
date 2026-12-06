@@ -107,7 +107,7 @@ describe('publicador staging → produção (isolado)', () => {
     expect(w.prod.rows('public.activities')).toHaveLength(34);
   });
 
-  it('publishToProduction: desactivado no código → recusa sem chamar connect (nenhum cliente, nenhuma escrita)', async () => {
+  it('publishToProduction: gate falhado ou lista diferente → recusa sem chamar connect; todos OK → connect e publica', async () => {
     const connect = vi.fn();
     const gates: ProductionPublishGateInput = {
       productKey: UK, ci: { onMain: true, conclusion: 'success' },
@@ -118,12 +118,18 @@ describe('publicador staging → produção (isolado)', () => {
       readUrl: 'https://jvtcgomwbfojsttepcfc.supabase.co', writeUrl: 'https://ccpqngyupukdefaqvzgl.supabase.co',
       writeRole: PRODUCTION_PUBLISHER_ROLE, now: NOW,
     };
-    const out = await publishToProduction({ gates, approvedStagingIds: ['sa-ok'], connect });
-    expect(out.status).toBe('refused');
+    const out = await publishToProduction({ gates: { ...gates, approvedBy: 'operador' }, approvedStagingIds: ['sa-ok'], connect });
+    expect(out.status === 'refused' && out.gates.falhas).toEqual(['segregação: quem aprova não pode ser quem dispara']);
     expect(connect).not.toHaveBeenCalled();
     const out2 = await publishToProduction({ gates, approvedStagingIds: ['sa-ok', 'sa-promovida-nao-aprovada'], connect });
     expect(out2.status === 'refused' && out2.gates.falhas).toContain('lista aprovada pelo PO diferente da pré-visualização');
     expect(connect).not.toHaveBeenCalled();
+
+    const w = world();
+    const ok = await publishToProduction({ gates, approvedStagingIds: ['sa-ok'], connect: async () => w.clients, clock: () => NOW });
+    expect(ok.status).toBe('published');
+    expect(ok.status === 'published' && ok.summary.metrics).toMatchObject({ activitiesPublished: 1, venuesPublished: 1 });
+    expect(w.prod.rows('public.activities')).toHaveLength(34);
   });
 });
 
