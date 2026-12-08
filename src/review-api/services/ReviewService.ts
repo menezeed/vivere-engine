@@ -10,7 +10,12 @@ import {
   type EligibilityReviewRow,
 } from '../eligibility/humanReview';
 import { triageActivity, TRIAGE_GROUPS, type Triage, type TriageGroup } from '../eligibility/triage';
-import type { ActivityKeyRow } from '../repositories/ActivityReviewRepository';
+import { scheduleFacts, type ActivityKeyRow } from '../repositories/ActivityReviewRepository';
+
+/** Data de hoje em Londres (AAAA-MM-DD): a triagem compara datas da fonte no fuso do produto. */
+export function londonToday(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
 
 export class NotFoundError extends Error {
   readonly statusCode = 404;
@@ -70,6 +75,8 @@ export class ReviewService {
     private readonly venueRepo: VenueReviewRepository,
     private readonly activityRepo: ActivityReviewRepository,
     private readonly eligibility?: EligibilityOptions,
+    /** Relógio injectável (testes da triagem com datas). */
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   async listVenues(query: VenueListQuery): Promise<ListResponse<VenueStagingRow>> {
@@ -190,11 +197,15 @@ export class ReviewService {
     return out;
   }
 
-  private triageOf(a: Pick<ActivityKeyRow, 'proposal_status' | 'venue_resolution_status' | 'has_schedule' | 'audience_restriction'>, eligibility: EligibilitySummary | null): Triage {
+  private triageOf(a: Pick<ActivityKeyRow, 'proposal_status' | 'venue_resolution_status' | 'title' | 'occurrence_count' | 'last_date' | 'has_recurrence_text' | 'audience_restriction'>, eligibility: EligibilitySummary | null): Triage {
     return triageActivity({
       proposal_status: a.proposal_status ?? 'pending_review',
       venue_resolution_status: a.venue_resolution_status ?? 'unresolved',
-      has_schedule: a.has_schedule ?? false,
+      title: a.title ?? null,
+      occurrence_count: a.occurrence_count ?? 0,
+      last_date: a.last_date ?? null,
+      has_recurrence_text: a.has_recurrence_text ?? false,
+      today: londonToday(this.now()),
       audience_restriction: a.audience_restriction ?? null,
       eligibility,
     });
@@ -242,7 +253,11 @@ export class ReviewService {
     const detail = el.index.detail(keyOf(activity));
     const latest = detail && el.reviews ? (await el.reviews.listByActivity(activity.id))[0] : undefined;
     const eff = this.effective(activity, detail, latest);
-    const triage = eff ? this.triageOf({ ...activity, has_schedule: (activity.occurrences ?? []).length > 0, audience_restriction: activity.audience_restriction ?? null }, eff) : undefined;
+    const payload = activity.raw_payload ?? {};
+    const triage = eff ? this.triageOf({
+      ...activity, title: activity.title ?? null, audience_restriction: activity.audience_restriction ?? null,
+      ...scheduleFacts(activity.occurrences ?? [], activity.recurrence_text_hint, payload['when_text']),
+    }, eff) : undefined;
     return { ...activity, eligibility: detail && eff ? { ...detail, ...eff } : null, ...(triage ? { triage } : {}) };
   }
 
