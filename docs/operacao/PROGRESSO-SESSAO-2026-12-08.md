@@ -14,18 +14,20 @@ Sessão de desenvolvimento sem acções em produção, sem escrita no staging, s
 | #92 | P2 | CI verde, empilhado no #89 e com o #91 | Propostas de venue (só leitura) na triagem |
 | #94 | P3 | CI verde (engine e Admin) | Dashboard: novas por execução; "sem novidades" distinto de "falhada"; só as fontes do produto |
 | #95 | P3 | CI verde | Ingestão: mudanças na fonte em itens já em staging (só reporte) |
+| #97 | P2 | Empilhado: #90 + #92 | Painel: venue proposto e aprovação **humana** do venue no mesmo ecrã (dois cliques) |
+| #98 | P3 | Empilhado: #97 (último da pilha) | Proposta automática de elegibilidade nos itens u3a novos e na triagem (só proposta; nunca "pronta") |
 
 Ordem de merge sugerida:
 1. #88 e #93.
 2. #91.
 3. #89.
-4. #90 e #92.
+4. #90, #92, #97 e #98 (pilha).
 5. #94 e #95, que são independentes dos anteriores.
 
-**Integração verificada localmente.** Os 8 ramos de código e este de documentação, fundidos por esta ordem sobre a `main` `1ed4d9a` num ramo temporário que não foi enviado:
-- **sem conflitos**;
+**Integração verificada localmente.** Os 10 ramos de código e este de documentação, fundidos por esta ordem sobre a `main` `1ed4d9a` num ramo temporário que não foi enviado:
+- **sem conflitos**: o conflito do #98 com o #92 e o #97 ficou resolvido no próprio #98;
 - `tsc` do engine e do Admin limpo;
-- **144 ficheiros, 2732 testes passam** (3 skipped, como antes).
+- **144 ficheiros, 2738 testes passam** (3 skipped, como antes).
 
 ## Evidência e números reais
 
