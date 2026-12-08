@@ -36,6 +36,12 @@ export interface TriageInput {
   audience_restriction: AudienceRestriction | null;
   /** Proposta automática do colector (não é avaliação: só aparece no motivo). */
   proposed_classification?: string | null;
+  /**
+   * Proposta de venue da pré-visualização (só leitura), quando o venue ainda não
+   * está resolvido. Associação segura a um venue aprovado conta como "venue
+   * resolvido" para a triagem (a escrita continua a exigir autorização).
+   */
+  venue_proposal?: { outcome: 'safe' | 'review' | 'not_found' | 'kept'; venue_id?: string | null; venue_status?: string | null; venue_name: string | null; needs_approval: boolean; reason: string } | null;
   /** Elegibilidade efectiva (revisão humana válida > auditoria); null = produto sem auditoria. */
   eligibility: Pick<EligibilitySummary, 'status' | 'classification' | 'availability' | 'approval_allowed' | 'human_review'> | null;
 }
@@ -46,6 +52,11 @@ export interface Triage {
   reasons: string[];
   /** Pontos a confirmar pelo revisor que não bloqueiam o grupo "ready". */
   checks: string[];
+  /**
+   * Venue proposto (associação segura da pré-visualização), para o painel do
+   * Admin mostrar e, se estiver por aprovar, permitir a aprovação HUMANA do venue.
+   */
+  proposed_venue?: { id: string; name: string; status: string; needs_approval: boolean };
 }
 
 const PROPOSAL_PT: Record<string, string> = {
@@ -87,14 +98,25 @@ export function triageActivity(a: TriageInput): Triage {
   if (a.audience_restriction) reasons.push(a.audience_restriction.label);
   if (el?.availability === 'closed') reasons.push('inscrições fechadas na fonte');
   if (el?.classification && (el.availability === 'unknown' || el.availability === null)) reasons.push('disponibilidade por confirmar');
-  if (a.venue_resolution_status !== 'matched') reasons.push(VENUE_PT[a.venue_resolution_status] ?? `venue: ${a.venue_resolution_status}`);
+  if (a.venue_resolution_status !== 'matched') {
+    const vp = a.venue_proposal;
+    if (vp?.outcome === 'safe' && !vp.needs_approval) checks.push(`venue proposto: ${vp.venue_name} (associação segura, ainda por gravar)`);
+    else if (vp?.outcome === 'safe') reasons.push(`venue proposto ${vp.venue_name}: o venue ainda está por aprovar`);
+    else if (vp?.outcome === 'review') reasons.push(`venue a rever: ${vp.reason}`);
+    else if (vp?.outcome === 'not_found') reasons.push(`venue: ${vp.reason}`);
+    else reasons.push(VENUE_PT[a.venue_resolution_status] ?? `venue: ${a.venue_resolution_status}`);
+  }
   if (a.occurrence_count === 0 && !a.has_recurrence_text) reasons.push('sem horário');
   else if (past) reasons.push(`sem datas futuras na fonte (última: ${a.last_date}); confirmar se continua`);
 
   if (el?.availability === 'waiting_list') checks.push('lista de espera');
   if (reasons.length === 0) checks.push('confirmar custos e condições na fonte antes de aprovar');
 
-  return { group: reasons.length ? 'attention' : 'ready', reasons, checks };
+  const vp = a.venue_resolution_status !== 'matched' ? a.venue_proposal : null;
+  const proposed_venue = vp?.outcome === 'safe' && vp.venue_id && vp.venue_name
+    ? { id: vp.venue_id, name: vp.venue_name, status: vp.venue_status ?? 'pending_review', needs_approval: vp.needs_approval }
+    : undefined;
+  return { group: reasons.length ? 'attention' : 'ready', reasons, checks, ...(proposed_venue ? { proposed_venue } : {}) };
 }
 
 export function parseTriageFilter(raw: string | undefined): TriageGroup[] | null | 'invalid' {

@@ -129,3 +129,38 @@ describe('triageActivity — proposta automática do colector (sem avaliação)'
     expect(triageActivity(base({ eligibility: none, proposed_classification: 'xyz' })).reasons).toEqual(['sem avaliação 60+']);
   });
 });
+
+describe('triageActivity — proposta de venue (pré-visualização, só leitura)', () => {
+  const vp = (outcome: 'safe' | 'review' | 'not_found', needs_approval = false, reason = 'r') => ({ outcome, venue_name: 'ETNA', needs_approval, reason });
+  const unresolved = (p: TriageInput['venue_proposal']) => base({ venue_resolution_status: 'unresolved', venue_proposal: p });
+
+  it('associação segura a um venue aprovado conta como venue resolvido, visível como verificação', () => {
+    const t = triageActivity(unresolved(vp('safe')));
+    expect(t.group).toBe('ready');
+    expect(t.checks[0]).toBe('venue proposto: ETNA (associação segura, ainda por gravar)');
+  });
+
+  it('associação segura a um venue por aprovar, a rever ou sem venue → atenção com o porquê', () => {
+    expect(triageActivity(unresolved(vp('safe', true))).reasons).toEqual(['venue proposto ETNA: o venue ainda está por aprovar']);
+    expect(triageActivity(unresolved(vp('review', false, 'nome abreviado'))).reasons).toEqual(['venue a rever: nome abreviado']);
+    expect(triageActivity(unresolved(vp('not_found', false, '"Teddington" é uma localidade'))).reasons).toEqual(['venue: "Teddington" é uma localidade']);
+  });
+
+  it('sem proposta → motivo pelo estado gravado; venue já resolvido ignora a proposta', () => {
+    expect(triageActivity(unresolved(null)).reasons).toEqual(['venue por associar (sem correspondência segura)']);
+    expect(triageActivity(base({ venue_proposal: vp('not_found') })).group).toBe('ready');
+  });
+});
+
+describe('triageActivity — venue proposto para o painel', () => {
+  const unresolved = (p: TriageInput['venue_proposal']) => base({ venue_resolution_status: 'unresolved', venue_proposal: p });
+  it('associação segura → proposed_venue com id e se precisa de aprovação humana', () => {
+    expect(triageActivity(unresolved({ outcome: 'safe', venue_id: 'v1', venue_status: 'pending_review', venue_name: 'Park Hotel Teddington', needs_approval: true, reason: '' })).proposed_venue)
+      .toEqual({ id: 'v1', name: 'Park Hotel Teddington', status: 'pending_review', needs_approval: true });
+  });
+  it('rever, sem venue, sem id ou venue já resolvido → sem proposed_venue', () => {
+    expect(triageActivity(unresolved({ outcome: 'review', venue_id: 'v1', venue_name: 'X', needs_approval: false, reason: 'r' })).proposed_venue).toBeUndefined();
+    expect(triageActivity(unresolved({ outcome: 'safe', venue_name: 'X', needs_approval: false, reason: '' })).proposed_venue).toBeUndefined();
+    expect(triageActivity(base({ venue_proposal: { outcome: 'safe', venue_id: 'v1', venue_name: 'X', needs_approval: false, reason: '' } })).proposed_venue).toBeUndefined();
+  });
+});

@@ -53,6 +53,8 @@ export interface EligibilityOptions {
   expose: boolean;
   /** Revisões humanas (0033). Ausente → só o dataset auditado (comportamento anterior). */
   reviews?: IEligibilityReviewRepository;
+  /** Propostas de venue (pré-visualização, só leitura). Ausente → triagem só com o estado gravado. */
+  venueProposals?: import('../../entity-resolution/preview/venueProposalSource').VenueProposalSource;
 }
 
 /**
@@ -192,12 +194,15 @@ export class ReviewService {
     const el = this.eligibility!;
     const keys = await this.activityRepo.keysForProduct(productKey);
     const reviews = el.reviews ? await el.reviews.latestByProduct(productKey) : new Map<string, EligibilityReviewRow>();
+    const venues = el.venueProposals ? await el.venueProposals(productKey) : new Map();
     const out = new Map<string, Triage>();
-    for (const k of keys) out.set(k.id, this.triageOf(k, this.effective(k as unknown as ActivityStagingRow, el.index.summary(k), reviews.get(k.id))));
+    for (const k of keys) {
+      out.set(k.id, this.triageOf({ ...k, venue_proposal: venues.get(k.id) ?? null }, this.effective(k as unknown as ActivityStagingRow, el.index.summary(k), reviews.get(k.id))));
+    }
     return out;
   }
 
-  private triageOf(a: Pick<ActivityKeyRow, 'proposal_status' | 'venue_resolution_status' | 'title' | 'occurrence_count' | 'last_date' | 'has_recurrence_text' | 'audience_restriction' | 'proposed_classification'>, eligibility: EligibilitySummary | null): Triage {
+  private triageOf(a: Pick<ActivityKeyRow, 'proposal_status' | 'venue_resolution_status' | 'title' | 'occurrence_count' | 'last_date' | 'has_recurrence_text' | 'audience_restriction' | 'proposed_classification'> & { venue_proposal?: import('../eligibility/triage').TriageInput['venue_proposal'] }, eligibility: EligibilitySummary | null): Triage {
     return triageActivity({
       proposal_status: a.proposal_status ?? 'pending_review',
       venue_resolution_status: a.venue_resolution_status ?? 'unresolved',
@@ -208,6 +213,7 @@ export class ReviewService {
       proposed_classification: a.proposed_classification ?? null,
       today: londonToday(this.now()),
       audience_restriction: a.audience_restriction ?? null,
+      venue_proposal: a.venue_proposal ?? null,
       eligibility,
     });
   }
@@ -255,8 +261,10 @@ export class ReviewService {
     const latest = detail && el.reviews ? (await el.reviews.listByActivity(activity.id))[0] : undefined;
     const eff = this.effective(activity, detail, latest);
     const payload = activity.raw_payload ?? {};
+    const venueProposal = eff && el.venueProposals && activity.venue_resolution_status !== 'matched'
+      ? (await el.venueProposals(activity.product_key)).get(activity.id) ?? null : null;
     const triage = eff ? this.triageOf({
-      ...activity, title: activity.title ?? null, audience_restriction: activity.audience_restriction ?? null,
+      ...activity, title: activity.title ?? null, audience_restriction: activity.audience_restriction ?? null, venue_proposal: venueProposal,
       proposed_classification: ((payload['eligibility_proposal'] as Record<string, unknown> | undefined)?.['classification'] as string | undefined) ?? null,
       ...scheduleFacts(activity.occurrences ?? [], activity.recurrence_text_hint, payload['when_text']),
     }, eff) : undefined;
