@@ -28,6 +28,7 @@ describe('ActivityReviewRepository.keysForProduct', () => {
       // Campos da triagem do Admin.
       proposal_status: 'pending_review', venue_resolution_status: 'unresolved', title: 'Walk',
       occurrence_count: 2, last_date: '2026-12-21', has_recurrence_text: true,
+      proposed_classification: null,
       audience_restriction: { condition: 'dementia', target: 'carer', label: 'Público restrito: cuidador de pessoa com demência' } }]);
     expect(calls).toContainEqual(['eq', 'product_key', 'p']);
     expect(calls.some(([m]) => ['insert', 'update', 'upsert', 'delete'].includes(m as string))).toBe(false);

@@ -113,3 +113,19 @@ describe('parseTriageFilter', () => {
     expect(parseTriageFilter(',')).toBe('invalid');
   });
 });
+
+describe('triageActivity — proposta automática do colector (sem avaliação)', () => {
+  const none = el({ status: 'not_audited', classification: null, availability: null });
+  it('sem avaliação + proposta → o motivo diz a proposta, mas continua em atenção', () => {
+    const t = triageActivity(base({ eligibility: none, proposed_classification: 'likely_suitable' }));
+    expect(t.group).toBe('attention');
+    expect(t.reasons).toEqual(['sem avaliação 60+ (proposta automática: provável; registar a revisão)']);
+  });
+  it('proposta "confirmado no texto" também não deixa pronta sem revisão humana', () => {
+    expect(triageActivity(base({ eligibility: none, proposed_classification: 'confirmed_60plus' })).group).toBe('attention');
+  });
+  it('com avaliação efectiva, a proposta é ignorada; classe desconhecida → motivo simples', () => {
+    expect(triageActivity(base({ proposed_classification: 'unsuitable' })).group).toBe('ready');
+    expect(triageActivity(base({ eligibility: none, proposed_classification: 'xyz' })).reasons).toEqual(['sem avaliação 60+']);
+  });
+});
