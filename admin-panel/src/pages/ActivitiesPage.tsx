@@ -251,6 +251,11 @@ export function ActivitiesPage() {
             </button>
           ))}
           {triageGroup && <span className="text-xs text-gray-500">{TRIAGE_TABS.find(t => t.value === triageGroup)!.hint}</span>}
+          {triageGroup === 'not_eligible' && (
+            <button onClick={() => setFilters({ status: 'rejected', triage: undefined, open: undefined })} className="text-xs text-vivere-teal hover:underline">
+              Ver rejeitadas por revisão humana
+            </button>
+          )}
         </div>
       )}
 

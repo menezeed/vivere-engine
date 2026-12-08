@@ -108,9 +108,11 @@ export function ActivityReviewPanel({ id, prev, next, position, total, onNavigat
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
                 <p className="text-xs text-gray-400 mb-1 flex items-center gap-1"><Calendar size={12} /> Quando</p>
-                {sched.lines.length
-                  ? <ul className="text-sm text-gray-700">{sched.lines.map((l, i) => <li key={i}>{l}</li>)}{sched.more > 0 && <li className="text-xs text-gray-400">+{sched.more} datas</li>}</ul>
-                  : <p className="text-sm text-amber-700">Sem horário extraído</p>}
+                {a.recurrence_text_hint && <p className="text-sm text-gray-700">{a.recurrence_text_hint}</p>}
+                {sched.lines.length > 0 && (
+                  <ul className="text-sm text-gray-700">{sched.lines.map((l, i) => <li key={i}>{l}</li>)}{sched.more > 0 && <li className="text-xs text-gray-400">+{sched.more} datas</li>}</ul>
+                )}
+                {!a.recurrence_text_hint && sched.lines.length === 0 && <p className="text-sm text-amber-700">Sem horário na fonte</p>}
               </div>
               <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
                 <p className="text-xs text-gray-400 mb-1 flex items-center gap-1"><MapPin size={12} /> Onde</p>

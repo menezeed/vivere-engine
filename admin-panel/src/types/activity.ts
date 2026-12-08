@@ -20,6 +20,8 @@ export interface ActivityStagingItem {
   venue_mention_raw_text?: string | null;
   venue_mention_confidence_hint?: string | null;
   occurrences?: Array<{ date: string; time: string | null; end_date: string | null; end_time: string | null }>;
+  /** Recorrência em texto da fonte (grupos u3a não têm datas). */
+  recurrence_text_hint?: string | null;
   raw_payload?: Record<string, unknown>;
   /** Chave estável na fonte (ex.: "group:270"). */
   source_item_id?: string | null;

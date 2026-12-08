@@ -14,9 +14,9 @@ export interface Triage {
 export type TriageCounts = Record<TriageGroup, number>;
 
 export const TRIAGE_TABS: Array<{ value: TriageGroup; label: string; hint: string }> = [
-  { value: 'ready', label: 'Prontas para revisão', hint: 'Avaliação 60+ positiva, venue associado e horário: só falta a decisão humana.' },
-  { value: 'attention', label: 'Precisam de atenção', hint: 'Falta um dado ou uma decisão de âmbito (ver os motivos de cada uma).' },
-  { value: 'not_eligible', label: 'Não elegíveis', hint: 'Classificadas como não adequadas ao público 60+.' },
+  { value: 'ready', label: 'Prontas para aprovação', hint: '60+ confirmado, venue resolvido, horário e disponibilidade: só falta a decisão humana.' },
+  { value: 'attention', label: 'Precisam de atenção', hint: '60+ por confirmar, venue por associar, dados ou condições em falta (ver os motivos).' },
+  { value: 'not_eligible', label: 'Não elegíveis', hint: 'Não adequadas ao 60+, eventos expirados ou cancelados. As rejeitadas por revisão humana estão em "Rejeitadas".' },
 ];
 
 export const TRIAGE_TONE: Record<Triage['group'], 'green' | 'yellow' | 'red' | 'gray'> = {
