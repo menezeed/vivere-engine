@@ -1,0 +1,19 @@
+{
+  "product": "vivere-60-plus-uk-test",
+  "centre": { "lat": 51.4613, "lng": -0.3037 },
+  "radius_km": 15,
+  "localities": [
+    "Richmond", "Twickenham", "East Twickenham", "Teddington", "Whitton", "Hampton", "Hampton Hill",
+    "Hampton Wick", "Kew", "Ham", "Petersham", "Barnes", "Sheen", "East Sheen", "Mortlake",
+    "St Margarets", "Strawberry Hill", "Hanworth", "Putney", "Chiswick", "Isleworth", "Fulwell"
+  ],
+  "unspecified": ["Various locations", "Various", "TBC", "To be confirmed", "See website", "Online"],
+  "aliases": [
+    {
+      "mention": "ETNA Community Centre",
+      "venue_source_key": "u3a_richmond",
+      "venue_source_item_id": "venue:508",
+      "note": "ETNA é o ETNA Community Centre (13 Rosslyn Road, TW1 2AR), registo u3a venue:508. Confirmar pelo PO."
+    }
+  ]
+}
