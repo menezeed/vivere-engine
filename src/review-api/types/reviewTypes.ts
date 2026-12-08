@@ -94,6 +94,8 @@ export interface ActivityStagingRow {
   audience_restriction?: import('../eligibility/audienceRestriction').AudienceRestriction | null;
   /** Issue #62: só para produtos com auditoria e com a flag ligada. */
   eligibility?: import('../eligibility/eligibilityAudit').EligibilitySummary | import('../eligibility/eligibilityAudit').EligibilityDetail | null;
+  /** Triagem do Admin (pronta / atenção / não elegível): só sugestão, nunca muda o estado. */
+  triage?: import('../eligibility/triage').Triage;
 }
 
 export interface ReviewContext {

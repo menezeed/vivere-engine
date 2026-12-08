@@ -48,6 +48,11 @@ export interface ActivityKeyRow {
   source_key: string | null;
   source_item_id: string | null;
   external_url: string | null;
+  /** Campos da triagem do Admin (só leitura). Opcionais para os duplos de teste antigos. */
+  proposal_status?: string;
+  venue_resolution_status?: string;
+  has_schedule?: boolean;
+  audience_restriction?: import('../eligibility/audienceRestriction').AudienceRestriction | null;
 }
 
 const LIST_SELECT = `
@@ -180,7 +185,7 @@ export class ActivityReviewRepository {
     const { data, error, count } = await this.db
       .schema('staging')
       .from('activities_staging')
-      .select('id, product_key, raw_activity_items!inner ( source_key, source_item_id, external_url )', { count: 'exact' })
+      .select('id, product_key, proposal_status, venue_resolution_status, raw_activity_items!inner ( source_key, source_item_id, external_url, occurrences, restricted_audience:raw_payload->restricted_audience )', { count: 'exact' })
       .eq('product_key', productKey)
       .order('id', { ascending: true })
       .range(0, limit - 1);
@@ -197,6 +202,10 @@ export class ActivityReviewRepository {
         source_key: (raw['source_key'] as string | undefined) ?? null,
         source_item_id: (raw['source_item_id'] as string | undefined) ?? null,
         external_url: (raw['external_url'] as string | undefined) ?? null,
+        proposal_status: (r as Record<string, unknown>)['proposal_status'] as string,
+        venue_resolution_status: (r as Record<string, unknown>)['venue_resolution_status'] as string,
+        has_schedule: (parseOccurrences(raw['occurrences']) ?? []).length > 0,
+        audience_restriction: parseAudienceRestriction(raw['restricted_audience']),
       };
     });
   }

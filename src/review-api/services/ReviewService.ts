@@ -9,6 +9,8 @@ import {
   humanReviewState, parseEligibilityReviewInput, summarizeReview,
   type EligibilityReviewRow,
 } from '../eligibility/humanReview';
+import { triageActivity, TRIAGE_GROUPS, type Triage, type TriageGroup } from '../eligibility/triage';
+import type { ActivityKeyRow } from '../repositories/ActivityReviewRepository';
 
 export class NotFoundError extends Error {
   readonly statusCode = 404;
@@ -48,7 +50,15 @@ export interface EligibilityOptions {
   reviews?: IEligibilityReviewRepository;
 }
 
-export type ActivityListRequest = ActivityListQuery & { eligibility?: EligibilityFilter[] };
+/**
+ * triage: filtro por grupo; withTriage: devolve a triagem e as contagens sem filtrar.
+ * Sem nenhum dos dois, a listagem faz exactamente as mesmas consultas de antes.
+ */
+export type ActivityListRequest = ActivityListQuery & { eligibility?: EligibilityFilter[]; triage?: TriageGroup[]; withTriage?: boolean };
+
+/** Contagem da fila `pending_review` por grupo de triagem (separadores do Admin). */
+export type TriageCounts = Record<TriageGroup, number>;
+export type ActivityListResult = ListResponse<ActivityStagingRow> & { triage_counts?: TriageCounts };
 
 const keyOf = (a: ActivityStagingRow) => ({
   product_key: a.product_key, source_key: a.source_key ?? null,
@@ -167,23 +177,61 @@ export class ReviewService {
     return out;
   }
 
-  async listActivities(request: ActivityListRequest): Promise<ListResponse<ActivityStagingRow>> {
-    const { eligibility: filter, ...query } = request;
+  /**
+   * Triagem de todas as actividades de um produto auditado (mesma elegibilidade
+   * efectiva do badge e da guarda). Só leitura; nada muda de estado.
+   */
+  private async triageByActivity(productKey: string): Promise<Map<string, Triage>> {
+    const el = this.eligibility!;
+    const keys = await this.activityRepo.keysForProduct(productKey);
+    const reviews = el.reviews ? await el.reviews.latestByProduct(productKey) : new Map<string, EligibilityReviewRow>();
+    const out = new Map<string, Triage>();
+    for (const k of keys) out.set(k.id, this.triageOf(k, this.effective(k as unknown as ActivityStagingRow, el.index.summary(k), reviews.get(k.id))));
+    return out;
+  }
+
+  private triageOf(a: Pick<ActivityKeyRow, 'proposal_status' | 'venue_resolution_status' | 'has_schedule' | 'audience_restriction'>, eligibility: EligibilitySummary | null): Triage {
+    return triageActivity({
+      proposal_status: a.proposal_status ?? 'pending_review',
+      venue_resolution_status: a.venue_resolution_status ?? 'unresolved',
+      has_schedule: a.has_schedule ?? false,
+      audience_restriction: a.audience_restriction ?? null,
+      eligibility,
+    });
+  }
+
+  async listActivities(request: ActivityListRequest): Promise<ActivityListResult> {
+    const { eligibility: filter, triage: triageFilter, withTriage, ...query } = request;
     const el = this.eligibility;
+    const audited = !!el?.expose && !!query.product_key && el.index.covers(query.product_key);
     if (filter) {
       if (!el?.expose) throw new InvalidQueryError('Filtro de elegibilidade indisponível (desligado)');
-      if (!query.product_key || !el.index.covers(query.product_key)) {
-        throw new InvalidQueryError('Filtro de elegibilidade só existe para produtos com auditoria');
-      }
+      if (!audited) throw new InvalidQueryError('Filtro de elegibilidade só existe para produtos com auditoria');
       // Mesma regra do badge e da guarda: revisão humana válida > auditoria.
-      const classes = await this.effectiveClassByActivity(query.product_key);
+      const classes = await this.effectiveClassByActivity(query.product_key!);
       const wanted = new Set<string>(filter);
       query.activity_ids = [...classes].filter(([, c]) => wanted.has(c)).map(([id]) => id);
+    }
+    if (triageFilter && !audited) throw new InvalidQueryError('Triagem só existe para produtos com auditoria (e com a elegibilidade ligada)');
+    const triage = audited && (withTriage || triageFilter) ? await this.triageByActivity(query.product_key!) : null;
+    if (triage && triageFilter) {
+      const wanted = new Set<string>(triageFilter);
+      const ids = [...triage].filter(([, t]) => wanted.has(t.group)).map(([id]) => id);
+      // Intersecção com o filtro de elegibilidade, se houver.
+      query.activity_ids = query.activity_ids ? query.activity_ids.filter(id => ids.includes(id)) : ids;
     }
     const result = await this.activityRepo.list(query);
     if (!el?.expose) return result;
     const latest = el.reviews ? await el.reviews.latestByActivityIds(result.items.filter(a => el.index.covers(a.product_key)).map(a => a.id)) : new Map();
-    return { ...result, items: result.items.map(a => ({ ...a, eligibility: this.effective(a, el.index.summary(keyOf(a)), latest.get(a.id)) })) };
+    const items = result.items.map(a => {
+      const eligibility = this.effective(a, el.index.summary(keyOf(a)), latest.get(a.id));
+      const t = triage?.get(a.id);
+      return { ...a, eligibility, ...(t ? { triage: t } : {}) };
+    });
+    if (!triage) return { ...result, items };
+    const triage_counts = Object.fromEntries(TRIAGE_GROUPS.map(g => [g, 0])) as TriageCounts;
+    for (const t of triage.values()) if (t.group !== 'decided') triage_counts[t.group]++;
+    return { ...result, items, triage_counts };
   }
 
   async getActivity(id: string): Promise<ActivityStagingRow> {
@@ -194,7 +242,8 @@ export class ReviewService {
     const detail = el.index.detail(keyOf(activity));
     const latest = detail && el.reviews ? (await el.reviews.listByActivity(activity.id))[0] : undefined;
     const eff = this.effective(activity, detail, latest);
-    return { ...activity, eligibility: detail && eff ? { ...detail, ...eff } : null };
+    const triage = eff ? this.triageOf({ ...activity, has_schedule: (activity.occurrences ?? []).length > 0, audience_restriction: activity.audience_restriction ?? null }, eff) : undefined;
+    return { ...activity, eligibility: detail && eff ? { ...detail, ...eff } : null, ...(triage ? { triage } : {}) };
   }
 
   async reviewActivity(id: string, action: ReviewAction, user: AuthUser): Promise<void> {

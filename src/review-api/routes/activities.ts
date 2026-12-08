@@ -3,6 +3,7 @@ import type { ReviewService } from '../services/ReviewService';
 import { NotFoundError, ForbiddenError, InvalidQueryError, EligibilityBlockedError } from '../services/ReviewService';
 import { ReviewValidationError } from '../eligibility/humanReview';
 import { parseEligibilityFilter } from '../eligibility/eligibilityAudit';
+import { parseTriageFilter } from '../eligibility/triage';
 import type { AuthUser } from '../types/reviewTypes';
 import { logger } from '../../lib/logger';
 import { requireUuidParam } from '../middleware/uuidParam';
@@ -22,6 +23,9 @@ export function activityRoutes(reviewService: ReviewService): Hono<Env> {
     // Issue #62: ?eligibility=confirmed_60plus,likely_suitable,unclear,unsuitable,not_audited
     const eligibility = parseEligibilityFilter(c.req.query('eligibility'));
     if (eligibility === 'invalid') return c.json({ error: 'Parâmetro eligibility inválido' }, 400);
+    // Triagem do Admin: ?triage=ready,attention,not_eligible (só leitura).
+    const triage = parseTriageFilter(c.req.query('triage'));
+    if (triage === 'invalid') return c.json({ error: 'Parâmetro triage inválido' }, 400);
     try {
       const result = await reviewService.listActivities({
         page:             c.req.query('page')             ? Number(c.req.query('page'))             : undefined,
@@ -34,6 +38,8 @@ export function activityRoutes(reviewService: ReviewService): Hono<Env> {
         sort:             c.req.query('sort')             || undefined,
         order:            (c.req.query('order') as 'asc' | 'desc') || undefined,
         ...(eligibility ? { eligibility } : {}),
+        ...(triage ? { triage } : {}),
+        ...(c.req.query('with_triage') === '1' ? { withTriage: true } : {}),
       });
       return c.json(result);
     } catch (err) {
