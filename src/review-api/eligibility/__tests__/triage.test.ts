@@ -135,3 +135,16 @@ describe('triageActivity — proposta de venue (pré-visualização, só leitura
     expect(triageActivity(base({ venue_proposal: vp('not_found') })).group).toBe('ready');
   });
 });
+
+describe('triageActivity — venue proposto para o painel', () => {
+  const unresolved = (p: TriageInput['venue_proposal']) => base({ venue_resolution_status: 'unresolved', venue_proposal: p });
+  it('associação segura → proposed_venue com id e se precisa de aprovação humana', () => {
+    expect(triageActivity(unresolved({ outcome: 'safe', venue_id: 'v1', venue_status: 'pending_review', venue_name: 'Park Hotel Teddington', needs_approval: true, reason: '' })).proposed_venue)
+      .toEqual({ id: 'v1', name: 'Park Hotel Teddington', status: 'pending_review', needs_approval: true });
+  });
+  it('rever, sem venue, sem id ou venue já resolvido → sem proposed_venue', () => {
+    expect(triageActivity(unresolved({ outcome: 'review', venue_id: 'v1', venue_name: 'X', needs_approval: false, reason: 'r' })).proposed_venue).toBeUndefined();
+    expect(triageActivity(unresolved({ outcome: 'safe', venue_name: 'X', needs_approval: false, reason: '' })).proposed_venue).toBeUndefined();
+    expect(triageActivity(base({ venue_proposal: { outcome: 'safe', venue_id: 'v1', venue_name: 'X', needs_approval: false, reason: '' } })).proposed_venue).toBeUndefined();
+  });
+});

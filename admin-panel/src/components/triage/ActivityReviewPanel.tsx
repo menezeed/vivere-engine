@@ -10,6 +10,7 @@ import { EligibilityPanel, EligibilityBadge, AudienceRestrictionBadge } from '@/
 import { EligibilityReviewSection } from '@/components/eligibility/EligibilityReviewSection';
 import type { ReviewAction } from '@/types/review';
 import { scheduleLines, TRIAGE_TABS, TRIAGE_TONE } from './triageView';
+import { ProposedVenue } from './ProposedVenue';
 
 interface Props {
   id: string;
@@ -118,6 +119,7 @@ export function ActivityReviewPanel({ id, prev, next, position, total, onNavigat
                 <p className="text-xs text-gray-400 mb-1 flex items-center gap-1"><MapPin size={12} /> Onde</p>
                 <p className="text-sm text-gray-700">{a.venue_mention_raw_text ?? <span className="text-amber-700">Sem local na fonte</span>}</p>
                 <div className="mt-1"><VenueResolutionBadge status={a.venue_resolution_status} /></div>
+                {a.triage?.proposed_venue && <ProposedVenue venue={a.triage.proposed_venue} />}
               </div>
               <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
                 <p className="text-xs text-gray-400 mb-1">Fonte</p>

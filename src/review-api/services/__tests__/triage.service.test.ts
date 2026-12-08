@@ -129,7 +129,7 @@ describe('triagem na listagem', () => {
 describe('triagem com propostas de venue (só leitura)', () => {
   it('lida uma vez por listagem; associação segura a venue aprovado deixa a actividade pronta', async () => {
     const unresolvedKeys = KEYS.map(k => (k.id === 'R2' ? { ...k, venue_resolution_status: 'unresolved' } : k));
-    const venueProposals = vi.fn(async () => new Map([['R2', { outcome: 'safe' as const, venue_name: 'ETNA', needs_approval: false, reason: '' }]]));
+    const venueProposals = vi.fn(async () => new Map([['R2', { outcome: 'safe' as const, venue_id: 'v-etna', venue_status: 'approved', venue_name: 'ETNA', needs_approval: false, reason: '' }]]));
     const repo = {
       list: vi.fn(async () => ({ items: unresolvedKeys.map(asRow), page: 1, pageSize: 50, totalItems: unresolvedKeys.length, totalPages: 1 })),
       keysForProduct: vi.fn(async () => unresolvedKeys), getById: vi.fn(), updateStatus: vi.fn(), markPromoted: vi.fn(),

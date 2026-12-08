@@ -39,7 +39,7 @@ export interface TriageInput {
    * está resolvido. Associação segura a um venue aprovado conta como "venue
    * resolvido" para a triagem (a escrita continua a exigir autorização).
    */
-  venue_proposal?: { outcome: 'safe' | 'review' | 'not_found' | 'kept'; venue_name: string | null; needs_approval: boolean; reason: string } | null;
+  venue_proposal?: { outcome: 'safe' | 'review' | 'not_found' | 'kept'; venue_id?: string | null; venue_status?: string | null; venue_name: string | null; needs_approval: boolean; reason: string } | null;
   /** Elegibilidade efectiva (revisão humana válida > auditoria); null = produto sem auditoria. */
   eligibility: Pick<EligibilitySummary, 'status' | 'classification' | 'availability' | 'approval_allowed' | 'human_review'> | null;
 }
@@ -50,6 +50,11 @@ export interface Triage {
   reasons: string[];
   /** Pontos a confirmar pelo revisor que não bloqueiam o grupo "ready". */
   checks: string[];
+  /**
+   * Venue proposto (associação segura da pré-visualização), para o painel do
+   * Admin mostrar e, se estiver por aprovar, permitir a aprovação HUMANA do venue.
+   */
+  proposed_venue?: { id: string; name: string; status: string; needs_approval: boolean };
 }
 
 const CANCELLED = /\b(cancell?ed|postponed)\b/i;
@@ -99,7 +104,11 @@ export function triageActivity(a: TriageInput): Triage {
   if (el?.availability === 'waiting_list') checks.push('lista de espera');
   if (reasons.length === 0) checks.push('confirmar custos e condições na fonte antes de aprovar');
 
-  return { group: reasons.length ? 'attention' : 'ready', reasons, checks };
+  const vp = a.venue_resolution_status !== 'matched' ? a.venue_proposal : null;
+  const proposed_venue = vp?.outcome === 'safe' && vp.venue_id && vp.venue_name
+    ? { id: vp.venue_id, name: vp.venue_name, status: vp.venue_status ?? 'pending_review', needs_approval: vp.needs_approval }
+    : undefined;
+  return { group: reasons.length ? 'attention' : 'ready', reasons, checks, ...(proposed_venue ? { proposed_venue } : {}) };
 }
 
 export function parseTriageFilter(raw: string | undefined): TriageGroup[] | null | 'invalid' {

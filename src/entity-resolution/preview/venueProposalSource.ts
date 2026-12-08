@@ -15,6 +15,8 @@ import { previewVenueAssociations, type PreviewConfig, type PreviewOutcome } fro
 
 export interface VenueProposalBrief {
   outcome: PreviewOutcome;
+  venue_id: string | null;
+  venue_status: string | null;
   venue_name: string | null;
   needs_approval: boolean;
   reason: string;
@@ -37,7 +39,7 @@ export function createVenueProposalSource(
       activities: snap.activities, venues: snap.venues, humanDecisions: new Set(snap.human_decisions), config,
     });
     return new Map(report.proposals.map(p => [p.activity_id, {
-      outcome: p.outcome, venue_name: p.venue?.name ?? null, needs_approval: p.venue?.needs_approval ?? false, reason: p.reason,
+      outcome: p.outcome, venue_id: p.venue?.id ?? null, venue_status: p.venue?.status ?? null, venue_name: p.venue?.name ?? null, needs_approval: p.venue?.needs_approval ?? false, reason: p.reason,
     }]));
   };
 }

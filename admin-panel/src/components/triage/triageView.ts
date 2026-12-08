@@ -9,6 +9,8 @@ export interface Triage {
   group: TriageGroup | 'decided';
   reasons: string[];
   checks: string[];
+  /** Venue proposto (associação segura); needs_approval = o venue ainda está por aprovar. */
+  proposed_venue?: { id: string; name: string; status: string; needs_approval: boolean };
 }
 
 export type TriageCounts = Record<TriageGroup, number>;
