@@ -12,8 +12,8 @@ Sessão de desenvolvimento sem acções em produção, sem escrita no staging, s
 | #89 | P2 | CI verde | Triagem da fila no servidor: prontas / atenção / não elegíveis (definição do PO) |
 | #90 | P2 | CI verde, empilhado no #89 | Admin: separadores com contagens e painel de revisão numa só página (← / →) |
 | #92 | P2 | CI verde, empilhado no #89 e com o #91 | Propostas de venue (só leitura) na triagem |
-| #94 | P3 | — | Dashboard: novas por execução; "sem novidades" distinto de "falhada"; só as fontes do produto |
-| #95 | P3 | — | Ingestão: mudanças na fonte em itens já em staging (só reporte) |
+| #94 | P3 | CI verde (engine e Admin) | Dashboard: novas por execução; "sem novidades" distinto de "falhada"; só as fontes do produto |
+| #95 | P3 | CI verde | Ingestão: mudanças na fonte em itens já em staging (só reporte) |
 
 Ordem de merge sugerida:
 1. #88 e #93.
@@ -21,6 +21,11 @@ Ordem de merge sugerida:
 3. #89.
 4. #90 e #92.
 5. #94 e #95, que são independentes dos anteriores.
+
+**Integração verificada localmente.** Os 8 ramos de código e este de documentação, fundidos por esta ordem sobre a `main` `1ed4d9a` num ramo temporário que não foi enviado:
+- **sem conflitos**;
+- `tsc` do engine e do Admin limpo;
+- **144 ficheiros, 2732 testes passam** (3 skipped, como antes).
 
 ## Evidência e números reais
 
