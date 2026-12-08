@@ -100,6 +100,16 @@ export interface IActivityStagingRepository {
     productKey: string,
     sourceItemIds: readonly string[],
   ): Promise<Map<string, number>>;
+  /**
+   * Mudanças na fonte (08/12/2026): impressão guardada de cada source_item_id
+   * já em staging do produto. SÓ LEITURA. Opcional: sem ele, as mudanças ficam
+   * "não verificadas".
+   */
+  storedFingerprintsBySourceItem?(
+    sourceKey: string,
+    productKey: string,
+    sourceItemIds: readonly string[],
+  ): Promise<Map<string, import('../sourceChanges').SourceFingerprint>>;
 }
 
 /** O conjunto completo de repositórios que o Orchestrator recebe. */

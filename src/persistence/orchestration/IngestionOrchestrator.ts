@@ -30,6 +30,7 @@ import { applyGeographicGate } from '../../pipeline/stages/01-geographic-gate';
 import { detectRecurrenceItems } from '../../pipeline/stages/02-recurrence-detection';
 import type { RawVenueItem } from '../../types/RawVenueItem';
 import type { PersistedRawVenueItem } from '../types/persistenceTypes';
+import { fingerprintOf, sourceChanges, type SourceChange } from '../sourceChanges';
 
 /**
  * Coordena o fluxo completo de ingestão: coleta → Camada A → filtro
@@ -351,6 +352,25 @@ export class IngestionOrchestrator {
         logger.info({ sourceKey, productKey: product_key, skippedExisting: existing.size }, 'itens já em activities_staging saltados (idempotência entre execuções)');
       }
 
+      // Mudanças na fonte nos itens saltados: SÓ LEITURA e só reporte (nada é actualizado).
+      // Uma falha nesta leitura não interrompe a ingestão: fica "não verificado".
+      let changes: SourceChange[] | undefined;
+      // Dry-run nunca toca nos repositórios (nem para ler a propriedade).
+      const readStored = !dryRun && existing.size > 0
+        ? this.repos.activityStaging.storedFingerprintsBySourceItem?.bind(this.repos.activityStaging)
+        : undefined;
+      if (readStored) {
+        try {
+          const skipped = detected.filter((d) => existing.has(d.item.source_item_id));
+          const stored = await readStored(sourceKey, product_key, skipped.map((d) => d.item.source_item_id));
+          changes = sourceChanges(stored, skipped.map((d) => fingerprintOf(d.item)));
+          if (changes.length > 0) logger.warn({ sourceKey, productKey: product_key, changed: changes.length, examples: changes.slice(0, 5) }, 'itens existentes mudaram na fonte (não actualizados; rever)');
+        } catch (err) {
+          logger.warn({ sourceKey, err: err instanceof Error ? err.message : String(err) }, 'mudanças na fonte não verificadas (leitura falhou)');
+          changes = undefined;
+        }
+      }
+
       const persistedRaw = dryRun || toInsert.length === 0
         ? []
         : await this.repos.rawActivityItem.insertBatch(toInsert.map((d) => d.item), runId!);
@@ -383,6 +403,7 @@ export class IngestionOrchestrator {
         rawItemsCollected: collected.items.length,
         rawItemsPersisted: persistedRaw.length,
         skippedExistingItems: existing.size,
+        ...(changes ? { changedAtSourceItems: changes.length, changedAtSource: changes.slice(0, 50) } : {}),
         rawItemsErrored: collected.errors.length,
         rawItemsErroredByReason: countErrorsByReason(collected.errors),
         stagedItems: stagedCount,

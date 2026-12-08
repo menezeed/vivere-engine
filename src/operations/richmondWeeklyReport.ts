@@ -89,7 +89,12 @@ export function blockingDuplicateCount(lines: readonly CatalogDuplicateLine[]): 
 }
 export interface U3aReport {
   dry_run: boolean;
-  activity_summary: { rawItemsCollected: number; stagedItems: number; skippedExistingItems?: number; rawItemsErrored: number };
+  activity_summary: {
+    rawItemsCollected: number; stagedItems: number; skippedExistingItems?: number; rawItemsErrored: number;
+    /** Itens já em staging que mudaram na fonte (só reporte; não actualizados). */
+    changedAtSourceItems?: number;
+    changedAtSource?: Array<{ source_item_id: string; fields: string[] }>;
+  };
   catalog_duplicates: CatalogDuplicateLine[] | string;
   activities: Array<{ source_item_id: string }>;
 }
@@ -172,6 +177,11 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
       pending_review: pending(U3A, s.stagedItems),
     });
     if (s.skippedExistingItems === undefined && !input.apply) alertas.push('u3a: estado do staging não verificado (dry-run sem instantâneo)');
+    // Informativo (não começa por FALHA): a execução não falha; a revisão humana decide se actualiza.
+    if (s.changedAtSourceItems && s.changedAtSourceItems > 0) {
+      const ex = (s.changedAtSource ?? []).slice(0, 5).map((c) => `${c.source_item_id} (${c.fields.join(', ')})`).join('; ');
+      alertas.push(`MUDANÇAS NA FONTE u3a: ${s.changedAtSourceItems} actividade(s) já em staging mudaram e NÃO foram actualizadas; rever${ex ? `: ${ex}` : ''}`);
+    }
   } else {
     fontes.push(failedLine(U3A, u3aStep, pending(U3A, 0)));
   }

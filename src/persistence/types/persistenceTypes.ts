@@ -31,6 +31,15 @@ export interface IngestionSummary {
    */
   skippedExistingItems?: number;
   /**
+   * Itens já em staging cujo conteúdo MUDOU na fonte (título, local, horário,
+   * estado, datas ou data de modificação). NÃO são actualizados (a decisão
+   * humana fica intacta); só reportados para revisão. undefined = não
+   * verificado (dry-run, repositório sem leitura, ou leitura falhada).
+   */
+  changedAtSourceItems?: number;
+  /** Até 50 exemplos: source_item_id e campos que mudaram. */
+  changedAtSource?: Array<{ source_item_id: string; fields: string[] }>;
+  /**
    * Entradas em errors[] do collector. Nas fontes WordPress de
    * actividades são posts DESCARTADOS (nenhum item gerado: narrativa
    * ambígua, sem programação extraível) — um item gerado sem data NÃO

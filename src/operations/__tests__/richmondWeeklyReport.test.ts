@@ -190,3 +190,20 @@ describe('catalogDuplicateLevels (relatório semanal)', () => {
     expect(md).toMatch(/Catálogo publicado \(candidatos sinalizados para revisão humana; nada é apagado nem rejeitado\): confirmados \d+, prováveis \d+, incertos \d+/);
   });
 });
+
+describe('mudanças na fonte (u3a, só reporte)', () => {
+  it('itens existentes mudados → alerta informativo com exemplos; a execução NÃO falha por isso', () => {
+    const base = input();
+    const s = buildRunSummary(input({
+      u3a: { ...base.u3a!, activity_summary: { ...base.u3a!.activity_summary, changedAtSourceItems: 2,
+        changedAtSource: [{ source_item_id: 'group:1', fields: ['horário (texto)'] }, { source_item_id: 'group:2', fields: ['local', 'data de modificação'] }] } },
+    }));
+    const a = s.alertas.find((x) => x.startsWith('MUDANÇAS NA FONTE'));
+    expect(a).toBe('MUDANÇAS NA FONTE u3a: 2 actividade(s) já em staging mudaram e NÃO foram actualizadas; rever: group:1 (horário (texto)); group:2 (local, data de modificação)');
+    expect(s.falhou).toBe(buildRunSummary(input()).falhou);
+    expect(renderRunSummaryMarkdown(s)).toContain('- MUDANÇAS NA FONTE u3a: 2');
+  });
+  it('sem mudanças ou não verificado → sem alerta', () => {
+    expect(buildRunSummary(input()).alertas.some((x) => x.startsWith('MUDANÇAS'))).toBe(false);
+  });
+});
