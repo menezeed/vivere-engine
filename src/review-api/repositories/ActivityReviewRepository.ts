@@ -51,7 +51,10 @@ export interface ActivityKeyRow {
   /** Campos da triagem do Admin (só leitura). Opcionais para os duplos de teste antigos. */
   proposal_status?: string;
   venue_resolution_status?: string;
-  has_schedule?: boolean;
+  title?: string | null;
+  occurrence_count?: number;
+  last_date?: string | null;
+  has_recurrence_text?: boolean;
   audience_restriction?: import('../eligibility/audienceRestriction').AudienceRestriction | null;
 }
 
@@ -61,7 +64,7 @@ const LIST_SELECT = `
   reviewed_by, reviewed_at, promoted_at, promoted_activity_id, created_at,
   raw_activity_items!inner (
     title, description, source_key, source_item_id, image_url, external_url,
-    venue_mention_raw_text, venue_mention_confidence_hint, occurrences,
+    venue_mention_raw_text, venue_mention_confidence_hint, occurrences, recurrence_text_hint,
     restricted_audience:raw_payload->restricted_audience
   )
 `;
@@ -73,7 +76,7 @@ const DETAIL_SELECT = `
   raw_activity_items!inner (
     title, description, source_key, source_item_id, image_url, external_url,
     venue_mention_raw_text, venue_mention_confidence_hint,
-    occurrences, raw_payload
+    occurrences, recurrence_text_hint, raw_payload
   )
 `;
 
@@ -105,12 +108,20 @@ function flattenRow(data: Record<string, unknown>, includePayload = false): Acti
     venue_mention_raw_text:  raw['venue_mention_raw_text'] as string | null,
     venue_mention_confidence_hint: raw['venue_mention_confidence_hint'] as string | null,
     occurrences:             parseOccurrences(raw['occurrences']),
+    recurrence_text_hint:    (raw['recurrence_text_hint'] as string | null | undefined) ?? null,
     // Público restrito (piloto UK): só valores enumerados; rótulo gerado no servidor.
     audience_restriction:    parseAudienceRestriction(
       raw['restricted_audience'] ?? (raw['raw_payload'] as Record<string, unknown> | null | undefined)?.['restricted_audience'],
     ),
     ...(includePayload ? { raw_payload: raw['raw_payload'] as Record<string, unknown> } : {}),
   };
+}
+
+/** Factos de horário para a triagem: nº de datas, última data e se há recorrência em texto. */
+export function scheduleFacts(occ: NonNullable<ActivityStagingRow['occurrences']>, recurrence: unknown, whenText: unknown): { occurrence_count: number; last_date: string | null; has_recurrence_text: boolean } {
+  const dates = occ.map(o => o.end_date ?? o.date).filter((d): d is string => typeof d === 'string' && d.length > 0).sort();
+  const text = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+  return { occurrence_count: occ.length, last_date: dates.at(-1) ?? null, has_recurrence_text: text(recurrence) || text(whenText) };
 }
 
 export class ActivityReviewRepository {
@@ -185,7 +196,7 @@ export class ActivityReviewRepository {
     const { data, error, count } = await this.db
       .schema('staging')
       .from('activities_staging')
-      .select('id, product_key, proposal_status, venue_resolution_status, raw_activity_items!inner ( source_key, source_item_id, external_url, occurrences, restricted_audience:raw_payload->restricted_audience )', { count: 'exact' })
+      .select('id, product_key, proposal_status, venue_resolution_status, raw_activity_items!inner ( title, source_key, source_item_id, external_url, occurrences, recurrence_text_hint, when_text:raw_payload->>when_text, restricted_audience:raw_payload->restricted_audience )', { count: 'exact' })
       .eq('product_key', productKey)
       .order('id', { ascending: true })
       .range(0, limit - 1);
@@ -204,7 +215,8 @@ export class ActivityReviewRepository {
         external_url: (raw['external_url'] as string | undefined) ?? null,
         proposal_status: (r as Record<string, unknown>)['proposal_status'] as string,
         venue_resolution_status: (r as Record<string, unknown>)['venue_resolution_status'] as string,
-        has_schedule: (parseOccurrences(raw['occurrences']) ?? []).length > 0,
+        ...scheduleFacts(parseOccurrences(raw['occurrences']) ?? [], raw['recurrence_text_hint'], raw['when_text']),
+        title: (raw['title'] as string | undefined) ?? null,
         audience_restriction: parseAudienceRestriction(raw['restricted_audience']),
       };
     });

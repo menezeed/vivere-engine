@@ -20,12 +20,14 @@ function fakeDb(result: { data: unknown[]; count: number | null }) {
 describe('ActivityReviewRepository.keysForProduct', () => {
   it('devolve a chave de cada actividade do produto (só leitura)', async () => {
     const { db, calls } = fakeDb({ count: 1, data: [{ id: 'a1', product_key: 'p', proposal_status: 'pending_review', venue_resolution_status: 'unresolved',
-      raw_activity_items: { source_key: 's', source_item_id: 'series:x', external_url: 'https://x/', occurrences: [{ date: '2026-12-14', time: '10:00', end_date: null, end_time: null }],
+      raw_activity_items: { title: 'Walk', source_key: 's', source_item_id: 'series:x', external_url: 'https://x/', recurrence_text_hint: null, when_text: 'Weekly',
+        occurrences: [{ date: '2026-12-14', time: '10:00', end_date: null, end_time: null }, { date: '2026-12-21', time: '10:00', end_date: null, end_time: null }],
         restricted_audience: { condition: 'dementia', target: 'carer' } } }] });
     const rows = await new ActivityReviewRepository(db).keysForProduct('p');
     expect(rows).toEqual([{ id: 'a1', product_key: 'p', source_key: 's', source_item_id: 'series:x', external_url: 'https://x/',
       // Campos da triagem do Admin.
-      proposal_status: 'pending_review', venue_resolution_status: 'unresolved', has_schedule: true,
+      proposal_status: 'pending_review', venue_resolution_status: 'unresolved', title: 'Walk',
+      occurrence_count: 2, last_date: '2026-12-21', has_recurrence_text: true,
       audience_restriction: { condition: 'dementia', target: 'carer', label: 'Público restrito: cuidador de pessoa com demência' } }]);
     expect(calls).toContainEqual(['eq', 'product_key', 'p']);
     expect(calls.some(([m]) => ['insert', 'update', 'upsert', 'delete'].includes(m as string))).toBe(false);

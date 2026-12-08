@@ -2,17 +2,19 @@
  * Triagem da fila de revisão (Admin, piloto UK). Só leitura e só sugestão.
  *
  * Arruma cada actividade em `pending_review` num de três grupos, com os
- * motivos à vista, para o revisor não ter de abrir várias páginas:
- *   - ready         pronta para revisão/aprovação: avaliação 60+ positiva
- *                   (confirmed_60plus ou likely_suitable), venue associado,
- *                   horário presente, sem público restrito nem inscrições fechadas;
- *   - attention     precisa de atenção: falta um destes pontos (os motivos dizem qual);
- *   - not_eligible  não elegível: classificação efectiva unsuitable.
- * Actividades já decididas (approved/rejected/promoted) ficam em `decided`.
+ * motivos à vista, para o revisor não ter de abrir várias páginas
+ * (definição do PO, 08/12/2026):
+ *   - ready         pronta para aprovação: 60+ CONFIRMADO (revisão humana válida
+ *                   ou dataset), venue resolvido, horário (datas ou recorrência),
+ *                   disponibilidade conhecida e aberta, sem público restrito;
+ *   - attention     precisa de atenção: falta um destes pontos (os motivos dizem qual),
+ *                   incluindo likely_suitable (60+ provável mas não confirmado);
+ *   - not_eligible  não elegível: unsuitable, evento único já passado, cancelado.
+ * Actividades já decididas (approved/rejected/promoted) ficam em `decided`
+ * (as rejeitadas por revisão humana estão no separador de estado "Rejeitadas").
  *
  * NADA aqui aprova, rejeita, promove nem muda proposal_status: "ready" não é
- * aprovação. likely_suitable continua a exigir a confirmação 60+ registada por
- * um humano (revisão de elegibilidade) antes de o servidor aceitar approve.
+ * aprovação; o servidor continua a exigir confirmed_60plus para approve.
  */
 import type { EligibilitySummary } from './eligibilityAudit';
 import type { AudienceRestriction } from './audienceRestriction';
@@ -23,7 +25,14 @@ export type TriageGroup = (typeof TRIAGE_GROUPS)[number];
 export interface TriageInput {
   proposal_status: string;
   venue_resolution_status: string;
-  has_schedule: boolean;
+  title: string | null;
+  /** Número de datas e última data (fim ou início) das ocorrências da fonte. */
+  occurrence_count: number;
+  last_date: string | null;
+  /** A fonte descreve a recorrência em texto (ex.: "Weekly on Thursday mornings"). */
+  has_recurrence_text: boolean;
+  /** Data de hoje em Londres (AAAA-MM-DD). */
+  today: string;
   audience_restriction: AudienceRestriction | null;
   /** Elegibilidade efectiva (revisão humana válida > auditoria); null = produto sem auditoria. */
   eligibility: Pick<EligibilitySummary, 'status' | 'classification' | 'availability' | 'approval_allowed' | 'human_review'> | null;
@@ -36,6 +45,8 @@ export interface Triage {
   /** Pontos a confirmar pelo revisor que não bloqueiam o grupo "ready". */
   checks: string[];
 }
+
+const CANCELLED = /\b(cancell?ed|postponed)\b/i;
 
 const VENUE_PT: Record<string, string> = {
   unresolved: 'venue por associar (sem correspondência segura)',
@@ -52,20 +63,28 @@ export function triageActivity(a: TriageInput): Triage {
   if (el?.classification === 'unsuitable') {
     return { group: 'not_eligible', reasons: ['classificação 60+: não adequada'], checks: [] };
   }
+  if (a.title && CANCELLED.test(a.title)) return { group: 'not_eligible', reasons: ['cancelada na fonte'], checks: [] };
+  const past = a.occurrence_count > 0 && !!a.last_date && a.last_date < a.today;
+  if (past && a.occurrence_count === 1 && !a.has_recurrence_text) {
+    return { group: 'not_eligible', reasons: [`evento expirado (${a.last_date})`], checks: [] };
+  }
   // Sem classificação efectiva: nem dataset (ou URL divergente) nem revisão humana válida.
   if (!el?.classification) {
     reasons.push(el?.status === 'mismatch' ? 'avaliação 60+ não corresponde à fonte actual (URL mudou)' : 'sem avaliação 60+');
   }
   if (el?.classification === 'unclear') reasons.push('elegibilidade incerta: decisão de âmbito ou dados em falta');
+  if (el?.classification === 'likely_suitable') reasons.push('60+ provável mas não confirmado: registar a revisão de elegibilidade');
   const hr = el?.human_review;
   if (hr && hr.state !== 'valid') reasons.push(hr.state === 'expired' ? 'revisão humana expirada' : 'revisão humana obsoleta (a fonte mudou)');
   if (a.audience_restriction) reasons.push(a.audience_restriction.label);
   if (el?.availability === 'closed') reasons.push('inscrições fechadas na fonte');
+  if (el?.classification && (el.availability === 'unknown' || el.availability === null)) reasons.push('disponibilidade por confirmar');
   if (a.venue_resolution_status !== 'matched') reasons.push(VENUE_PT[a.venue_resolution_status] ?? `venue: ${a.venue_resolution_status}`);
-  if (!a.has_schedule) reasons.push('sem horário');
+  if (a.occurrence_count === 0 && !a.has_recurrence_text) reasons.push('sem horário');
+  else if (past) reasons.push(`sem datas futuras na fonte (última: ${a.last_date}); confirmar se continua`);
 
-  if (el?.classification === 'likely_suitable') checks.push('confirmar 60+ (registar a revisão de elegibilidade antes de aprovar)');
   if (el?.availability === 'waiting_list') checks.push('lista de espera');
+  if (reasons.length === 0) checks.push('confirmar custos e condições na fonte antes de aprovar');
 
   return { group: reasons.length ? 'attention' : 'ready', reasons, checks };
 }

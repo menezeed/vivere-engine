@@ -84,6 +84,8 @@ export interface ActivityStagingRow {
   venue_mention_raw_text?: string | null;
   venue_mention_confidence_hint?: string | null;
   occurrences?: Array<{ date: string; time: string | null; end_date: string | null; end_time: string | null }>;
+  /** Recorrência em texto da fonte (ex.: "Weekly on Thursday mornings 10:00 AM-11:00 AM"). */
+  recurrence_text_hint?: string | null;
   source_key?: string;
   /** Chave estável na fonte (ex.: "group:194"); usada pela auditoria de elegibilidade. */
   source_item_id?: string | null;

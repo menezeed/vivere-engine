@@ -27,16 +27,18 @@ const today = new Date().toISOString().slice(0, 10);
 const row = (id: string, it: { source_item_id: string; source_url: string } | null, over: Partial<ActivityKeyRow> = {}): ActivityKeyRow => ({
   id, product_key: UK, source_key: it ? U3A : 'fish_neighbourhood_care', source_item_id: it?.source_item_id ?? `series:${id}:mon:1000`,
   external_url: it?.source_url ?? `https://www.fishhelp.org.uk/event/${id}/`,
-  proposal_status: 'pending_review', venue_resolution_status: 'matched', has_schedule: true, audience_restriction: null, ...over,
+  proposal_status: 'pending_review', venue_resolution_status: 'matched', title: `Actividade ${id}`,
+  occurrence_count: 0, last_date: null, has_recurrence_text: true, audience_restriction: null, ...over,
 });
 
 const KEYS: ActivityKeyRow[] = [
-  row('R1', item('likely_suitable')),                                             // ready (confirmar 60+)
+  row('R1', item('confirmed_60plus', 'waiting_list')),                            // ready (dataset confirmado; lista de espera é verificação)
   row('R2', null),                                                                // ready por revisão humana válida
-  row('T1', item('likely_suitable'), { venue_resolution_status: 'unresolved' }),  // attention: venue
+  row('T1', item('likely_suitable')),                                             // attention: 60+ provável, não confirmado
   row('T2', item('unclear')),                                                     // attention: incerta
   row('T3', null),                                                                // attention: sem avaliação
   row('N1', item('unsuitable')),                                                  // not_eligible
+  row('E1', null, { has_recurrence_text: false, occurrence_count: 1, last_date: '2026-12-01' }), // not_eligible: expirado
   row('D1', item('likely_suitable'), { proposal_status: 'promoted' }),            // decided: fora das contagens
 ];
 
@@ -69,7 +71,7 @@ function make(expose = true) {
     latestByProduct: vi.fn(async () => REVIEWS),
     insert: vi.fn(),
   };
-  const svc = new ReviewService({} as VenueReviewRepository, repo as unknown as ActivityReviewRepository, { index, expose, reviews });
+  const svc = new ReviewService({} as VenueReviewRepository, repo as unknown as ActivityReviewRepository, { index, expose, reviews }, () => new Date('2026-12-08T12:00:00Z'));
   return { svc, repo, reviews };
 }
 
@@ -80,20 +82,23 @@ describe('triagem na listagem', () => {
   it('cada linha leva o grupo e os motivos; contagens só da fila pending_review', async () => {
     const res = await make().svc.listActivities({ product_key: UK, withTriage: true });
     const g = Object.fromEntries(res.items.map(i => [i.id, i.triage?.group]));
-    expect(g).toEqual({ R1: 'ready', R2: 'ready', T1: 'attention', T2: 'attention', T3: 'attention', N1: 'not_eligible', D1: 'decided' });
-    expect(res.triage_counts).toEqual({ ready: 2, attention: 3, not_eligible: 1 });
-    expect(res.items.find(i => i.id === 'T1')!.triage!.reasons).toEqual(['venue por associar (sem correspondência segura)']);
+    expect(g).toEqual({ R1: 'ready', R2: 'ready', T1: 'attention', T2: 'attention', T3: 'attention', N1: 'not_eligible', E1: 'not_eligible', D1: 'decided' });
+    expect(res.triage_counts).toEqual({ ready: 2, attention: 3, not_eligible: 2 });
+    expect(res.items.find(i => i.id === 'T1')!.triage!.reasons).toEqual(['60+ provável mas não confirmado: registar a revisão de elegibilidade']);
+    expect(res.items.find(i => i.id === 'E1')!.triage!.reasons).toEqual(['evento expirado (2026-12-01)']);
+    expect(res.items.find(i => i.id === 'R1')!.triage!.checks).toContain('lista de espera');
   });
 
   it('filtro no servidor (antes da paginação), um ou vários grupos', async () => {
     expect(await ids(['ready'])).toEqual(['R1', 'R2']);
     expect(await ids(['attention'])).toEqual(['T1', 'T2', 'T3']);
-    expect(await ids(['not_eligible'])).toEqual(['N1']);
-    expect(await ids(['ready', 'not_eligible'])).toEqual(['N1', 'R1', 'R2']);
+    expect(await ids(['not_eligible'])).toEqual(['E1', 'N1']);
+    expect(await ids(['ready', 'not_eligible'])).toEqual(['E1', 'N1', 'R1', 'R2']);
   });
 
   it('combina com o filtro de elegibilidade (intersecção)', async () => {
-    expect(await ids(['ready'], { eligibility: ['confirmed_60plus'] })).toEqual(['R2']);
+    expect(await ids(['ready'], { eligibility: ['confirmed_60plus'] })).toEqual(['R1', 'R2']);
+    expect(await ids(['ready'], { eligibility: ['likely_suitable'] })).toEqual([]);
     expect(await ids(['attention'], { eligibility: ['likely_suitable'] })).toEqual(['T1']);
   });
 

@@ -293,14 +293,15 @@ Arruma a fila `pending_review` de um produto auditado em três grupos, com os mo
 - `triage_counts = { ready, attention, not_eligible }`: só a fila `pending_review` do produto, sem os outros filtros.
 - O detalhe (`GET /api/activities/:id`) também traz `triage`.
 
-**Regras** (sobre a elegibilidade efectiva: revisão humana válida > dataset):
+**Regras** (definição do PO, 08/12/2026; sobre a elegibilidade efectiva: revisão humana válida > dataset):
 
 | Grupo | Quando |
 |---|---|
-| `not_eligible` | Classificação `unsuitable` |
-| `attention` | Qualquer motivo: sem avaliação 60+, URL divergente, `unclear`, revisão humana obsoleta ou expirada, público restrito, inscrições fechadas, venue não `matched`, sem horário |
-| `ready` | `confirmed_60plus` ou `likely_suitable`, sem nenhum motivo acima |
+| `not_eligible` | Classificação `unsuitable`; evento único com a data já passada ("evento expirado"); título cancelado ou adiado |
+| `attention` | Qualquer motivo: sem avaliação 60+, URL divergente, `likely_suitable` (provável, não confirmado), `unclear`, revisão humana obsoleta ou expirada, público restrito, inscrições fechadas, disponibilidade por confirmar, venue não `matched`, sem horário (nem datas nem recorrência em texto), série sem datas futuras |
+| `ready` | `confirmed_60plus` sem nenhum motivo acima |
 
-`checks` mostra o que não bloqueia o grupo mas o revisor tem de ver:
-- `likely_suitable` → "confirmar 60+" (a aprovação continua a exigir a revisão de elegibilidade `confirmed_60plus`);
-- lista de espera.
+- **Horário:** conta com datas (`occurrences`) ou com a recorrência em texto da fonte (`recurrence_text_hint` ou `when_text`; os grupos u3a não têm datas).
+- **Séries sem datas futuras** ficam em atenção, não em "não elegível": a fonte pode estar desactualizada (ex.: FiSH sem recolha desde 05/12/2026).
+- `checks` mostra o que não bloqueia o grupo, mas o revisor tem de ver: lista de espera; "confirmar custos e condições na fonte" em todas as prontas (o dataset raramente tem custos da actividade).
+- As rejeitadas por revisão humana ficam no separador de estado "Rejeitadas" (`decided`).
