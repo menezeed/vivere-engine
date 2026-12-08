@@ -11,15 +11,15 @@ const wf = readFileSync(join(__dirname, '..', '..', '.github', 'workflows', 'ing
 const active = wf.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 
 describe('workflow semanal de Richmond', () => {
-  it('agendamento: só os dois disparos de segunda (07:00 e 08:00 UTC) e execução manual', () => {
-    expect(active).toMatch(/^on:\n {2}schedule:\n {4}- cron: '0 7 \* \* 1'.*\n {4}- cron: '0 8 \* \* 1'.*\n {2}workflow_dispatch:/m);
+  it('agendamento: só os dois disparos de segunda (07:17 e 08:17 UTC) e execução manual', () => {
+    expect(active).toMatch(/^on:\n {2}schedule:\n {4}- cron: '17 7 \* \* 1'.*\n {4}- cron: '17 8 \* \* 1'.*\n {2}workflow_dispatch:/m);
     expect(active.match(/cron:/g)).toHaveLength(2);
   });
 
-  it('08:00 Europe/London: o job horario só deixa seguir o disparo do fuso certo (BST 07 UTC, GMT 08 UTC)', () => {
+  it('08:17 Europe/London: o job horario só deixa seguir o disparo do fuso certo (BST 07:17 UTC, GMT 08:17 UTC)', () => {
     expect(active).toContain('t("Europe/London")-t("UTC")');
-    expect(active).toContain(`elif [ "$CRON" = '0 7 * * 1' ] && [ "$off" = 1 ]; then c=true`);
-    expect(active).toContain(`elif [ "$CRON" = '0 8 * * 1' ] && [ "$off" = 0 ]; then c=true`);
+    expect(active).toContain(`elif [ "$CRON" = '17 7 * * 1' ] && [ "$off" = 1 ]; then c=true`);
+    expect(active).toContain(`elif [ "$CRON" = '17 8 * * 1' ] && [ "$off" = 0 ]; then c=true`);
     expect(active).toMatch(/needs: horario\n\s+if: needs\.horario\.outputs\.correr == 'true' && /);
     // O job horario não recebe segredos nem Environment.
     const horario = active.slice(active.indexOf('  horario:'), active.indexOf('  richmond:'));
@@ -141,4 +141,54 @@ describe('passos 3 executados de facto (bash, set -u): catálogo ausente, vazio 
       expect(runStep(name, { CATALOGO: 'richmond-out/catalogo-publicado.json' })).toContain('--catalog=richmond-out/catalogo-publicado.json');
     });
   }
+});
+
+describe('job horario executado de facto: GMT/BST', () => {
+  const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
+  const { mkdtempSync, writeFileSync, chmodSync, readFileSync: read } = require('node:fs') as typeof import('node:fs');
+  const { tmpdir } = require('node:os') as typeof import('node:os');
+  let bash: string | null = null;
+  try { execFileSync('bash', ['-c', 'true']); bash = 'bash'; } catch { bash = null; }
+
+  const script = /run: \|\n((?: {10}.*\n?)+)/.exec(active.slice(active.indexOf('  horario:')))![1]!
+    .split('\n').map((l) => l.slice(10)).join('\n');
+  const nodeExpr = /node -e '([^']+)'/.exec(script)![1]!;
+
+  /** A expressão do workflow, com `new Date()` fixado no instante dado. */
+  function londonOffset(iso: string): number {
+    let out = NaN;
+    new Function('console', nodeExpr.replace('new Date()', `new Date(${JSON.stringify(iso)})`))({ log: (v: number) => { out = v; } });
+    return out;
+  }
+
+  it('desvio de Londres: 0 em GMT, 1 em BST (segundas antes e depois das mudanças de hora)', () => {
+    expect(londonOffset('2027-01-11T08:17:00Z')).toBe(0); // inverno
+    expect(londonOffset('2027-03-22T08:17:00Z')).toBe(0); // última segunda em GMT (BST começa a 28/03/2027)
+    expect(londonOffset('2027-03-29T07:17:00Z')).toBe(1); // primeira segunda em BST
+    expect(londonOffset('2027-07-12T07:17:00Z')).toBe(1); // verão
+    expect(londonOffset('2027-10-25T07:17:00Z')).toBe(1); // última segunda em BST (GMT começa a 31/10/2027)
+    expect(londonOffset('2027-11-01T08:17:00Z')).toBe(0); // primeira segunda em GMT
+  });
+
+  /** Corre o bloco run com um `node` falso que devolve o desvio pedido. */
+  function correr(evento: string, cron: string, off: 0 | 1): string {
+    const dir = mkdtempSync(join(tmpdir(), 'wf-h-'));
+    writeFileSync(join(dir, 'node'), `#!/usr/bin/env bash\necho ${off}\n`);
+    chmodSync(join(dir, 'node'), 0o755);
+    const output = join(dir, 'gh-output');
+    writeFileSync(output, '');
+    execFileSync(bash!, ['-e', '-c', script], {
+      env: { PATH: `${dir}:${process.env['PATH'] ?? ''}`, EVENTO: evento, CRON: cron, GITHUB_OUTPUT: output }, encoding: 'utf8',
+    });
+    return read(output, 'utf8').trim();
+  }
+
+  it.skipIf(!bash)('em cada fuso corre exactamente um dos dois disparos (08:17 em Londres)', () => {
+    expect(correr('schedule', '17 7 * * 1', 1)).toBe('correr=true'); //  BST: 07:17 UTC = 08:17 Londres
+    expect(correr('schedule', '17 8 * * 1', 1)).toBe('correr=false'); // BST: 08:17 UTC = 09:17 Londres
+    expect(correr('schedule', '17 8 * * 1', 0)).toBe('correr=true'); //  GMT: 08:17 UTC = 08:17 Londres
+    expect(correr('schedule', '17 7 * * 1', 0)).toBe('correr=false'); // GMT: 07:17 UTC = 07:17 Londres
+    expect(correr('schedule', '0 8 * * 1', 0)).toBe('correr=false'); //  cron antigo nunca passa
+    expect(correr('workflow_dispatch', '', 0)).toBe('correr=true'); //   manual não depende da hora
+  });
 });
