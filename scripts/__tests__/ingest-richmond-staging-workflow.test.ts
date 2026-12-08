@@ -171,24 +171,50 @@ describe('job horario executado de facto: GMT/BST', () => {
   });
 
   /** Corre o bloco run com um `node` falso que devolve o desvio pedido. */
-  function correr(evento: string, cron: string, off: 0 | 1): string {
+  /** Corre o bloco run com um `node` falso que devolve o desvio pedido; agora = instante simulado (UTC). */
+  function horario(evento: string, cron: string, off: 0 | 1, agora = '2027-01-11T08:17:00Z'): { gh: Record<string, string>; stdout: string; summary: string } {
     const dir = mkdtempSync(join(tmpdir(), 'wf-h-'));
     writeFileSync(join(dir, 'node'), `#!/usr/bin/env bash\necho ${off}\n`);
     chmodSync(join(dir, 'node'), 0o755);
     const output = join(dir, 'gh-output');
+    const summary = join(dir, 'summary');
     writeFileSync(output, '');
-    execFileSync(bash!, ['-e', '-c', script], {
-      env: { PATH: `${dir}:${process.env['PATH'] ?? ''}`, EVENTO: evento, CRON: cron, GITHUB_OUTPUT: output }, encoding: 'utf8',
+    writeFileSync(summary, '');
+    const stdout = execFileSync(bash!, ['-e', '-c', script], {
+      env: { PATH: `${dir}:${process.env['PATH'] ?? ''}`, EVENTO: evento, CRON: cron, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary,
+        AGORA_EPOCH: String(Math.floor(Date.parse(agora) / 1000)) }, encoding: 'utf8',
     });
-    return read(output, 'utf8').trim();
+    const gh = Object.fromEntries(read(output, 'utf8').trim().split('\n').filter(Boolean).map((l) => l.split('=') as [string, string]));
+    return { gh, stdout, summary: read(summary, 'utf8') };
   }
+  const correr = (evento: string, cron: string, off: 0 | 1) => horario(evento, cron, off).gh['correr'];
 
   it.skipIf(!bash)('em cada fuso corre exactamente um dos dois disparos (08:17 em Londres)', () => {
-    expect(correr('schedule', '17 7 * * 1', 1)).toBe('correr=true'); //  BST: 07:17 UTC = 08:17 Londres
-    expect(correr('schedule', '17 8 * * 1', 1)).toBe('correr=false'); // BST: 08:17 UTC = 09:17 Londres
-    expect(correr('schedule', '17 8 * * 1', 0)).toBe('correr=true'); //  GMT: 08:17 UTC = 08:17 Londres
-    expect(correr('schedule', '17 7 * * 1', 0)).toBe('correr=false'); // GMT: 07:17 UTC = 07:17 Londres
-    expect(correr('schedule', '0 8 * * 1', 0)).toBe('correr=false'); //  cron antigo nunca passa
-    expect(correr('workflow_dispatch', '', 0)).toBe('correr=true'); //   manual não depende da hora
+    expect(correr('schedule', '17 7 * * 1', 1)).toBe('true'); //  BST: 07:17 UTC = 08:17 Londres
+    expect(correr('schedule', '17 8 * * 1', 1)).toBe('false'); // BST: 08:17 UTC = 09:17 Londres
+    expect(correr('schedule', '17 8 * * 1', 0)).toBe('true'); //  GMT: 08:17 UTC = 08:17 Londres
+    expect(correr('schedule', '17 7 * * 1', 0)).toBe('false'); // GMT: 07:17 UTC = 07:17 Londres
+    expect(correr('schedule', '0 8 * * 1', 0)).toBe('false'); //  cron antigo nunca passa
+    expect(correr('workflow_dispatch', '', 0)).toBe('true'); //   manual não depende da hora
+  });
+
+  it.skipIf(!bash)('atraso do GitHub: medido no disparo que corre; aviso acima de 2 h, sem impedir a recolha', () => {
+    const pontual = horario('schedule', '17 8 * * 1', 0, '2027-01-11T08:25:00Z');
+    expect(pontual.gh).toEqual({ correr: 'true', atraso_min: '8' });
+    expect(pontual.stdout).not.toContain('::warning');
+    expect(pontual.summary).toBe('');
+
+    // Caso real de 07/12/2026: previsto 08:00 UTC, disparado às 21:37 UTC (agora com :17).
+    const atrasado = horario('schedule', '17 8 * * 1', 0, '2027-01-11T21:37:00Z');
+    expect(atrasado.gh).toEqual({ correr: 'true', atraso_min: '800' });
+    expect(atrasado.stdout).toContain('::warning title=Agendamento atrasado::o GitHub disparou 800 min');
+    expect(atrasado.summary).toContain('Agendamento atrasado: 800 min');
+
+    const bst = horario('schedule', '17 7 * * 1', 1, '2027-07-12T07:47:00Z');
+    expect(bst.gh).toEqual({ correr: 'true', atraso_min: '30' });
+
+    // Disparo bloqueado e execução manual: sem medição de atraso.
+    expect(horario('schedule', '17 7 * * 1', 0).gh).toEqual({ correr: 'false' });
+    expect(horario('workflow_dispatch', '', 0).gh).toEqual({ correr: 'true' });
   });
 });

@@ -74,6 +74,19 @@ jobs:
           else c=false; fi
           echo "evento=$EVENTO cron=$CRON offset_londres=$off correr=$c"
           echo "correr=$c" >> "$GITHUB_OUTPUT"
+          # Atraso do GitHub face à hora prevista (07/12/2026: 13h37 de atraso). Só no disparo que corre.
+          # AGORA_EPOCH só existe nos testes; no GitHub usa-se o relógio do runner.
+          if [ "$EVENTO" = schedule ] && [ "$c" = true ]; then
+            agora="${AGORA_EPOCH:-$(date -u +%s)}"
+            previsto=$(date -u -d "$(date -u -d "@$agora" +%Y-%m-%d) $(echo "$CRON" | awk '{printf "%02d:%02d", $2, $1}')" +%s)
+            atraso=$(( (agora - previsto) / 60 ))
+            echo "atraso_min=$atraso"
+            echo "atraso_min=$atraso" >> "$GITHUB_OUTPUT"
+            if [ "$atraso" -gt 120 ]; then
+              echo "::warning title=Agendamento atrasado::o GitHub disparou ${atraso} min depois da hora prevista (${CRON} UTC); a recolha corre na mesma"
+              echo "⚠️ Agendamento atrasado: ${atraso} min depois da hora prevista (${CRON} UTC)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            fi
+          fi
 
   richmond:
     name: Richmond (${{ github.event_name == 'schedule' && 'escrita agendada' || inputs.modo || 'escrita' }}) em staging
