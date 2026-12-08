@@ -16,14 +16,14 @@ name: Richmond semanal (staging)
 # AGENDAMENTO ACTIVO (autorização do PO, 05/12/2026): segunda às 08:17 Europe/London,
 # só staging, modo escrita, fontes=disponiveis (u3a + curadoria; FiSH PENDENTE, sem
 # pedidos à FiSH; Age UK bloqueada pelos termos). O cron do GitHub é em UTC: dispara
-# às 07:00 e às 08:17 UTC e o job "horario" só deixa seguir o que corresponde às
-# 08:17 de Londres (BST = 07:00 UTC; GMT = 08:00 UTC). Atrasos do GitHub são possíveis.
+# às 07:17 e às 08:17 UTC e o job "horario" só deixa seguir o que corresponde às
+# 08:17 de Londres (BST = 07:17 UTC; GMT = 08:17 UTC). Atrasos do GitHub são possíveis.
 # Suspender: Actions → Richmond semanal (staging) → ··· → Disable workflow
 #   (ou gh workflow disable ingest-richmond-staging.yml). Ver docs §5.
 on:
   schedule:
-    - cron: '17 7 * * 1'   # 08:00 em Londres durante o BST
-    - cron: '17 8 * * 1'   # 08:00 em Londres durante o GMT
+    - cron: '17 7 * * 1'   # 08:17 em Londres durante o BST
+    - cron: '17 8 * * 1'   # 08:17 em Londres durante o GMT
   workflow_dispatch:
     inputs:
       modo:
