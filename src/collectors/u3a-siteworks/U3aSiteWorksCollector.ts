@@ -179,6 +179,18 @@ export class U3aSiteWorksCollector {
     });
   }
 
+  /**
+   * Identificador estável do venue na fonte (ex.: "venue:508") quando o nome
+   * corresponde a exactamente um registo u3a_venue; null se nenhum ou vários.
+   * Usado pela associação de venues (identificador > nome). Só itens novos o
+   * recebem: os existentes não são reescritos (idempotência por source_item_id).
+   */
+  private venueSourceItemId(venueText: string | null | undefined, venues: readonly U3aVenueRecord[]): string | null {
+    if (!venueText || isUnspecifiedVenue(venueText)) return null;
+    const hits = venues.filter((v) => v.name.toLowerCase() === venueText.toLowerCase());
+    return hits.length === 1 ? this.sourceItemId('venue', hits[0]!.wpId) : null;
+  }
+
   private base(id: string, title: string, link: string | null, collectedAt: string): RawActivityItem {
     return {
       source_key: this.config.source_key,
@@ -228,6 +240,7 @@ export class U3aSiteWorksCollector {
           eventcategory: category || null, eventgroup: e.eventgroup ? htmlToText(e.eventgroup) : null,
           venue_text: venueText, timezone: this.config.timezone,
           eligibility_proposal: this.eligibilityProposal(id, title, 'event', category ? [category] : [], e.link ?? null, !!venueText && !isOnlineVenue(venueText), true),
+          venue_source_item_id: isOnlineVenue(venueText) ? null : this.venueSourceItemId(venueText, venues),
         },
       });
     }
@@ -251,6 +264,7 @@ export class U3aSiteWorksCollector {
           status_text: fields.Status ?? null, when_text: fields.When ?? null, venue_text: fields.Venue ?? null,
           categories: cats, members_only: true, timezone: this.config.timezone,
           eligibility_proposal: this.eligibilityProposal(id, title, 'group', cats, g.link ?? null, !!fields.Venue && !isUnspecifiedVenue(fields.Venue), !!fields.When),
+          venue_source_item_id: this.venueSourceItemId(fields.Venue, venues),
         },
       });
     }
