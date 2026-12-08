@@ -3,6 +3,7 @@ import type { ActivityStagingItem } from '@/types/activity';
 import type { ListResponse } from '@/types/api';
 import type { ProposalStatus } from '@/types/review';
 import type { EligibilityReview, EligibilityReviewInput } from '@/types/eligibility';
+import type { TriageCounts } from '@/components/triage/triageView';
 
 export interface ActivityListParams {
   page?: number;
@@ -16,13 +17,19 @@ export interface ActivityListParams {
   order?: 'asc' | 'desc';
   /** Issue #62: classe de elegibilidade 60+ (filtrada no servidor). */
   eligibility?: string;
+  /** Triagem: filtro por grupo (servidor, antes da paginação). */
+  triage?: string;
+  /** '1' → devolve items[].triage e triage_counts. */
+  with_triage?: '1';
 }
 
+export type ActivityListResponse = ListResponse<ActivityStagingItem> & { triage_counts?: TriageCounts };
+
 export const ActivityService = {
-  async list(params: ActivityListParams = {}): Promise<ListResponse<ActivityStagingItem>> {
+  async list(params: ActivityListParams = {}): Promise<ActivityListResponse> {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => { if (v !== undefined) qs.set(k, String(v)); });
-    return apiRequest<ListResponse<ActivityStagingItem>>(`/api/activities?${qs}`);
+    return apiRequest<ActivityListResponse>(`/api/activities?${qs}`);
   },
 
   async get(id: string): Promise<ActivityStagingItem> {

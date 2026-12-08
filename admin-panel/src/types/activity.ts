@@ -37,5 +37,7 @@ export interface ActivityStagingItem {
    * null = produto sem auditoria; ausente = flag desligada na Review API.
    */
   eligibility?: EligibilitySummary | EligibilityDetail | null;
+  /** Triagem da fila (só sugestão; nunca muda o estado). Ausente fora de produtos auditados. */
+  triage?: import('@/components/triage/triageView').Triage;
 }
 // ActivityListResponse removido — usar ListResponse<ActivityStagingItem> de @/types/api
