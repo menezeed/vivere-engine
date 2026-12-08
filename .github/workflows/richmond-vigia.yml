@@ -1,0 +1,50 @@
+name: Vigia do Richmond semanal
+
+# Verifica todos os dias se a recolha de segunda-feira (workflow "Richmond semanal
+# (staging)") aconteceu esta semana. SÓ LEITURA: lista execuções e jobs do Actions
+# com o GITHUB_TOKEN (actions: read). Sem segredos, sem Environment, sem staging,
+# sem produção. Se o prazo passou sem nenhuma escrita com sucesso, o job falha com
+# ::error e o GitHub notifica. Prazo: segunda 08:17 de Londres + 16 h (o GitHub
+# chegou a atrasar 13h37 a 07/12/2026).
+on:
+  schedule:
+    - cron: '43 10 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  vigia:
+    name: Recolha de Richmond desta semana
+    if: github.repository == 'menezeed/vivere-engine'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Execuções do workflow semanal (só leitura)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run list --repo "$REPO" --workflow ingest-richmond-staging.yml --limit 15 --json databaseId,event,createdAt > execucoes.json
+          : > com-jobs.ndjson
+          for id in $(jq -r '.[].databaseId' execucoes.json); do
+            jobs=$(gh run view "$id" --repo "$REPO" --json jobs --jq '[.jobs[] | {name, conclusion: (if .conclusion == "" then null else .conclusion end)}]')
+            jq -c --argjson id "$id" --argjson jobs "$jobs" '.[] | select(.databaseId == $id) | {id: .databaseId, event, createdAt, jobs: $jobs}' execucoes.json >> com-jobs.ndjson
+          done
+          jq -s '.' com-jobs.ndjson > com-jobs.json
+          echo "execuções lidas: $(jq 'length' com-jobs.json)"
+
+      - name: Veredicto
+        run: npx tsx scripts/richmond-schedule-watchdog.ts --runs=com-jobs.json
