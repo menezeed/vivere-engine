@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PlatformStats } from '../types/reviewTypes';
+import { newSince, summarizeSources, type ActivityCreated, type RunRow } from './ingestionOutcome';
 
 const COST_PER_QUERY_USD  = 0.032;
 const MONTHLY_BUDGET_USD  = 10.0;
@@ -21,7 +22,7 @@ export class StatsRepository {
 
         // Contagens de activities por status
         this.db.schema('staging').from('activities_staging')
-          .select('proposal_status, venue_resolution_status').eq('product_key', productKey),
+          .select('proposal_status, venue_resolution_status, created_at, raw_activity_items!inner ( source_key )').eq('product_key', productKey),
 
         // W4 — activities sem venue resolvido
         this.db.schema('staging').from('activities_staging')
@@ -46,7 +47,7 @@ export class StatsRepository {
         this.db.schema('staging').from('ingestion_runs')
           .select('source_key, status, started_at, finished_at, items_collected, items_errored')
           .order('started_at', { ascending: false })
-          .limit(20),
+          .limit(50),
       ]);
 
     if (venuesRes.error)    throw new Error(`StatsRepository.venues: ${venuesRes.error.message}`);
@@ -62,28 +63,19 @@ export class StatsRepository {
     const estimatedRemaining = Math.round((MONTHLY_BUDGET_USD - estimatedSpent) * 100) / 100;
     const usagePct           = Math.round((estimatedSpent / MONTHLY_BUDGET_USD) * 1000) / 10;
 
-    // W5 — última run com status
-    const lastRun = lastRunRes.data?.[0] ?? null;
+    // W6 — última run por fonte DO PRODUTO, com novas e resultado (sem novidades ≠ falhada).
+    const created: ActivityCreated[] = (activitiesRes.data ?? []).map(r => {
+      const raw = (r as Record<string, unknown>)['raw_activity_items'] as { source_key?: string } | Array<{ source_key?: string }> | null;
+      const source = Array.isArray(raw) ? raw[0]?.source_key : raw?.source_key;
+      return { source_key: source ?? '', created_at: (r as Record<string, unknown>)['created_at'] as string };
+    }).filter(a => a.source_key && a.created_at);
+    const bySource: PlatformStats['ingestion']['by_source'] = summarizeSources((recentRunsRes.data ?? []) as RunRow[], created, now);
 
-    // W6 — última run por source (deduplica pelo source_key mais recente)
-    const seenSources = new Set<string>();
-    const bySource: PlatformStats['ingestion']['by_source'] = [];
-    for (const run of recentRunsRes.data ?? []) {
-      if (!seenSources.has(run.source_key)) {
-        seenSources.add(run.source_key);
-        const durationMs = run.finished_at && run.started_at
-          ? new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()
-          : null;
-        bySource.push({
-          source_key:      run.source_key,
-          last_status:     run.status,
-          last_run_at:     run.started_at,
-          last_run_items:  run.items_collected ?? 0,
-          last_run_errors: run.items_errored ?? 0,
-          duration_ms:     durationMs,
-        });
-      }
-    }
+    // W5 — última run: a mais recente das fontes do produto (antes: de qualquer produto).
+    const productLast = bySource[0] ?? null;
+    const lastRun = productLast
+      ? { started_at: productLast.last_run_at, source_key: productLast.source_key, items_collected: productLast.last_run_items, status: productLast.last_status }
+      : lastRunRes.data?.[0] ?? null;
 
     return {
       venues: {
@@ -100,12 +92,15 @@ export class StatsRepository {
         promoted:         count(activitiesRes.data, 'promoted'),
         total:            activitiesRes.data.length,
         unresolved_venue: activitiesUnresolvedRes.count ?? 0,
+        new_last_7_days:  newSince(created, 7, now),
       },
       ingestion: {
         last_run_at:     lastRun?.started_at ?? null,
         last_run_source: lastRun?.source_key ?? null,
         last_run_items:  lastRun?.items_collected ?? null,
         last_run_status: lastRun?.status ?? null,
+        last_run_outcome: productLast?.outcome ?? null,
+        last_run_new_items: productLast?.new_items ?? null,
         runs_this_month: (monthRunsRes.data ?? []).length,
         by_source:       bySource,
       },

@@ -134,12 +134,16 @@ export interface PlatformStats {
     promoted: number;
     total: number;
     unresolved_venue: number;   // W4 — actividades sem venue resolvido
+    new_last_7_days: number;    // actividades novas no staging nos últimos 7 dias
   };
   ingestion: {
     last_run_at: string | null;
     last_run_source: string | null;
     last_run_items: number | null;
     last_run_status: string | null;   // W5 — status da última run
+    /** Resultado da última run das fontes do produto: sem novidades ≠ falhada. */
+    last_run_outcome: import('../repositories/ingestionOutcome').RunOutcome | null;
+    last_run_new_items: number | null;
     runs_this_month: number;
     by_source: Array<{               // W6 — estado por source
       source_key: string;
@@ -148,6 +152,8 @@ export interface PlatformStats {
       last_run_items: number;
       last_run_errors: number;
       duration_ms: number | null;
+      new_items: number;
+      outcome: import('../repositories/ingestionOutcome').RunOutcome;
     }>;
   };
   budget: {
