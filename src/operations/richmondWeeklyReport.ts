@@ -89,7 +89,15 @@ export function blockingDuplicateCount(lines: readonly CatalogDuplicateLine[]): 
 }
 export interface U3aReport {
   dry_run: boolean;
-  activity_summary: { rawItemsCollected: number; stagedItems: number; skippedExistingItems?: number; rawItemsErrored: number };
+  activity_summary: {
+    rawItemsCollected: number; stagedItems: number; skippedExistingItems?: number; rawItemsErrored: number;
+    /** Itens já em staging que mudaram na fonte (só reporte; não actualizados). */
+    changedAtSourceItems?: number;
+    changedAtSource?: Array<{ source_item_id: string; fields: string[] }>;
+    /** Pendentes que a fonte já não traz (só reporte; não rejeitadas). */
+    missingAtSource?: { gone: number; excluded: number; examples: Array<{ source_item_id: string; reason: string }> };
+    missingAtSourceNotChecked?: string;
+  };
   catalog_duplicates: CatalogDuplicateLine[] | string;
   activities: Array<{ source_item_id: string }>;
 }
@@ -172,6 +180,16 @@ export function buildRunSummary(input: SummaryInput): RunSummary {
       pending_review: pending(U3A, s.stagedItems),
     });
     if (s.skippedExistingItems === undefined && !input.apply) alertas.push('u3a: estado do staging não verificado (dry-run sem instantâneo)');
+    // Informativo (não começa por FALHA): a execução não falha; a revisão humana decide se actualiza.
+    if (s.changedAtSourceItems && s.changedAtSourceItems > 0) {
+      const ex = (s.changedAtSource ?? []).slice(0, 5).map((c) => `${c.source_item_id} (${c.fields.join(', ')})`).join('; ');
+      alertas.push(`MUDANÇAS NA FONTE u3a: ${s.changedAtSourceItems} actividade(s) já em staging mudaram e NÃO foram actualizadas; rever${ex ? `: ${ex}` : ''}`);
+    }
+    const miss = s.missingAtSource;
+    if (miss && miss.gone + miss.excluded > 0) {
+      const ex = miss.examples.slice(0, 5).map((m) => `${m.source_item_id} (${m.reason})`).join('; ');
+      alertas.push(`JÁ NÃO ESTÃO NA FONTE u3a: ${miss.gone} pendente(s) removida(s) e ${miss.excluded} agora excluída(s) pelo colector; NÃO foram rejeitadas (decisão humana)${ex ? `: ${ex}` : ''}`);
+    }
   } else {
     fontes.push(failedLine(U3A, u3aStep, pending(U3A, 0)));
   }
