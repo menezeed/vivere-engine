@@ -103,7 +103,8 @@ describe('publicador staging → produção (isolado)', () => {
     expect(r.archived).toBe(1);
     const row = w.prod.rows('public.activities').find((x) => x['id'] === id)!;
     expect(row['engine_status']).toBe('archived');
-    expect((row['end_date'] as string) < '2026-12-07').toBe(true);
+    // archive() usa o relógio real: o fim fica antes de hoje (nunca uma data fixa, que caducaria).
+    expect((row['end_date'] as string) < new Date().toISOString().slice(0, 10)).toBe(true);
     expect(w.prod.rows('public.activities')).toHaveLength(34);
   });
 
