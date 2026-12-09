@@ -139,6 +139,13 @@ describe('U3aSiteWorksCollector — actividades', () => {
     expect(items[2]!.venue_mention).toBeNull(); // "Various locations"
   });
 
+  it('identificador estável do venue (venue_source_item_id) só com um registo u3a_venue do mesmo nome', async () => {
+    const { c } = make();
+    const { items } = await c.collectActivities();
+    const byId = Object.fromEntries(items.map((i) => [i.source_item_id, i.raw_payload['venue_source_item_id']]));
+    expect(byId).toEqual({ 'event:30': 'venue:10', 'group:20': 'venue:10', 'group:24': null }); // "Various locations" → null
+  });
+
   it('PRIVACIDADE: nenhum nome, telefone, email ou contacto em nenhum item ou payload', async () => {
     const { c } = make();
     const all = JSON.stringify([await c.collectActivities(), await c.collectVenues()]);
