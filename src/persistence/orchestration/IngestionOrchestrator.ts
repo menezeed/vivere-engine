@@ -30,7 +30,7 @@ import { applyGeographicGate } from '../../pipeline/stages/01-geographic-gate';
 import { detectRecurrenceItems } from '../../pipeline/stages/02-recurrence-detection';
 import type { RawVenueItem } from '../../types/RawVenueItem';
 import type { PersistedRawVenueItem } from '../types/persistenceTypes';
-import { fingerprintOf, sourceChanges, type SourceChange } from '../sourceChanges';
+import { fingerprintOf, missingFromSource, sourceChanges, type SourceChange } from '../sourceChanges';
 
 /**
  * Coordena o fluxo completo de ingestão: coleta → Camada A → filtro
@@ -309,6 +309,12 @@ export class IngestionOrchestrator {
        * cliente Supabase. Fora de dry-run é ignorado: lê-se sempre da BD.
        */
       knownStagedIds?: ReadonlySet<string>;
+      /**
+       * Verificar pendentes que a recolha já não traz. Só para colectores que
+       * listam a fonte INTEIRA em cada execução (u3a); os WordPress têm janela
+       * de dias e dariam falsos "removidos". Por omissão: não verificado.
+       */
+      checkMissingAtSource?: boolean;
     } = {},
   ): Promise<IngestionSummary> {
     const dryRun = options.dryRun ?? false;
@@ -371,6 +377,27 @@ export class IngestionOrchestrator {
         }
       }
 
+      // Pendentes que a recolha já não traz: SÓ LEITURA e só reporte (nada é rejeitado).
+      let missing: Pick<IngestionSummary, 'missingAtSource' | 'missingAtSourceNotChecked'> = {};
+      const readPending = !dryRun && options.checkMissingAtSource ? this.repos.activityStaging.pendingSourceItemIds?.bind(this.repos.activityStaging) : undefined;
+      if (readPending && options.sinceDays !== undefined) {
+        // Recolha só dos últimos N dias: um item antigo não recolhido não está "desaparecido".
+        missing = { missingAtSourceNotChecked: `recolha parcial (sinceDays=${options.sinceDays})` };
+      } else if (readPending) {
+        try {
+          const m = missingFromSource(await readPending(sourceKey, product_key), collected);
+          if (m.status === 'checked') {
+            const examples = [...m.gone.map((id) => ({ source_item_id: id, reason: 'removida da fonte' })), ...m.excluded].slice(0, 50);
+            missing = { missingAtSource: { gone: m.gone.length, excluded: m.excluded.length, examples } };
+            if (examples.length > 0) logger.warn({ sourceKey, productKey: product_key, gone: m.gone.length, excluded: m.excluded.length, examples: examples.slice(0, 5) }, 'pendentes que a fonte já não traz (não rejeitadas; rever)');
+          } else {
+            missing = { missingAtSourceNotChecked: m.reason };
+          }
+        } catch (err) {
+          missing = { missingAtSourceNotChecked: `leitura falhou: ${err instanceof Error ? err.message : String(err)}` };
+        }
+      }
+
       const persistedRaw = dryRun || toInsert.length === 0
         ? []
         : await this.repos.rawActivityItem.insertBatch(toInsert.map((d) => d.item), runId!);
@@ -404,6 +431,7 @@ export class IngestionOrchestrator {
         rawItemsPersisted: persistedRaw.length,
         skippedExistingItems: existing.size,
         ...(changes ? { changedAtSourceItems: changes.length, changedAtSource: changes.slice(0, 50) } : {}),
+        ...missing,
         rawItemsErrored: collected.errors.length,
         rawItemsErroredByReason: countErrorsByReason(collected.errors),
         stagedItems: stagedCount,

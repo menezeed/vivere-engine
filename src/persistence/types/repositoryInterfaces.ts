@@ -110,6 +110,11 @@ export interface IActivityStagingRepository {
     productKey: string,
     sourceItemIds: readonly string[],
   ): Promise<Map<string, import('../sourceChanges').SourceFingerprint>>;
+  /**
+   * Desaparecidas da fonte (09/12/2026): source_item_ids pending_review da
+   * fonte no produto. SÓ LEITURA. Opcional: sem ele, fica "não verificado".
+   */
+  pendingSourceItemIds?(sourceKey: string, productKey: string): Promise<string[]>;
 }
 
 /** O conjunto completo de repositórios que o Orchestrator recebe. */

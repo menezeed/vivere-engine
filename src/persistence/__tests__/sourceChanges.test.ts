@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { compareFingerprints, fingerprintOf, sourceChanges, storedFingerprints, type SourceFingerprint } from '../sourceChanges';
+import { compareFingerprints, fingerprintOf, missingFromSource, sourceChanges, storedFingerprints, type SourceFingerprint } from '../sourceChanges';
 import { IngestionOrchestrator } from '../orchestration/IngestionOrchestrator';
 import type { IRepositorySet } from '../types/repositoryInterfaces';
 import type { RawActivityItem } from '../../types/RawActivityItem';
@@ -108,5 +108,74 @@ describe('IngestionOrchestrator — mudanças na fonte (só reporte)', () => {
       expect(s.stagedItems).toBe(1);
       expect(s.changedAtSourceItems).toBeUndefined();
     }
+  });
+});
+
+describe('missingFromSource (pendentes que a recolha já não traz)', () => {
+  const items = (...ids: string[]) => ids.map(source_item_id => ({ source_item_id }));
+  it('removida (nem item nem erro) vs excluída pelo colector (com o motivo, sem "skip:")', () => {
+    const m = missingFromSource(['group:1', 'group:2', 'group:3', 'group:2'], {
+      items: items('group:1'), errors: [{ message: 'skip:inactive_group', source_item_id: 'group:3' }],
+    });
+    expect(m).toEqual({ status: 'checked', gone: ['group:2'], excluded: [{ source_item_id: 'group:3', reason: 'inactive_group' }] });
+  });
+  it('recolha vazia, com erro de página (sem item) ou suspeita (mais de metade em falta) → não verificado', () => {
+    expect(missingFromSource(['g:1'], { items: [], errors: [] })).toEqual({ status: 'not_checked', reason: 'recolha vazia' });
+    expect(missingFromSource(['g:1'], { items: items('g:1'), errors: [{ message: 'HTTP 500', source_item_id: null }] }))
+      .toEqual({ status: 'not_checked', reason: 'recolha incompleta (1 erro(s) sem item)' });
+    const pending = Array.from({ length: 10 }, (_, i) => `g:${i}`);
+    expect(missingFromSource(pending, { items: items('g:0', 'g:1', 'g:2', 'g:3'), errors: [] }))
+      .toEqual({ status: 'not_checked', reason: 'recolha suspeita: faltariam 6 de 10 pendentes' });
+    expect(missingFromSource(pending, { items: items('g:0', 'g:1', 'g:2', 'g:3', 'g:4'), errors: [] }))
+      .toMatchObject({ status: 'checked', gone: ['g:5', 'g:6', 'g:7', 'g:8', 'g:9'] });
+  });
+  it('tudo presente → nada a reportar', () => {
+    expect(missingFromSource(['g:1'], { items: items('g:1', 'g:2'), errors: [] })).toEqual({ status: 'checked', gone: [], excluded: [] });
+  });
+});
+
+describe('IngestionOrchestrator — pendentes que a fonte já não traz (só reporte)', () => {
+  const SRC = { source_key: 'u3a_richmond', product_key: UK };
+  function repos(pending: string[] | 'erro' | null) {
+    const writes: string[] = [];
+    const r: IRepositorySet = {
+      ingestionRun: { start: async () => 'run-1', finish: async () => undefined, markFailed: async () => undefined },
+      rawVenueItem: { insertBatch: async () => { throw new Error('fora do teste'); } },
+      venueStaging: { insertBatch: async () => { throw new Error('fora do teste'); } },
+      rawActivityItem: { insertBatch: async (its) => { writes.push(...its.map(i => `raw:${i.source_item_id}`)); return its.map((i, n) => ({ id: `r${n}`, source_item_id: i.source_item_id })); } },
+      activityStaging: {
+        insertBatch: async (its) => { writes.push(...its.map(d => `staging:${d.item.source_item_id}`)); return its.length; },
+        stagedCountsBySourceItem: async (_s, _p, ids) => new Map(ids.map(id => [id, ['group:1', 'group:2'].includes(id) || writes.includes(`staging:${id}`) ? 1 : 0])),
+        ...(pending === null ? {} : { pendingSourceItemIds: async () => { if (pending === 'erro') throw new Error('rede'); return pending; } }),
+      },
+    };
+    return { r, writes };
+  }
+  const run = (r: IRepositorySet, errors: Array<{ message: string; source_item_id: string | null }> = [], opts: Record<string, unknown> = {}) =>
+    new IngestionOrchestrator(r).runActivityIngestion({ sourceKey: 'u3a_richmond', collect: async () => ({ items: [u3a('group:1'), u3a('group:2'), u3a('group:new')], errors }) } as never, SRC, { checkMissingAtSource: true, ...opts });
+
+  it('contadas com exemplos (removida primeiro, depois excluídas); nada é rejeitado nem escrito além do novo', async () => {
+    const { r, writes } = repos(['group:1', 'group:2', 'group:9', 'group:7']);
+    const s = await run(r, [{ message: 'skip:cancelled', source_item_id: 'group:7' }]);
+    expect(s.missingAtSource).toEqual({ gone: 1, excluded: 1, examples: [{ source_item_id: 'group:9', reason: 'removida da fonte' }, { source_item_id: 'group:7', reason: 'cancelled' }] });
+    expect(s.missingAtSourceNotChecked).toBeUndefined();
+    expect(writes).toEqual(['raw:group:new', 'staging:group:new']);
+  });
+
+  it('leitura falhada, sinceDays (recolha parcial) ou dry-run → não verificado; a ingestão continua', async () => {
+    const a = await run(repos('erro').r);
+    expect(a).toMatchObject({ stagedItems: 1, missingAtSourceNotChecked: 'leitura falhou: rede' });
+    const b = await run(repos(['group:9']).r, [], { sinceDays: 7 });
+    expect(b).toMatchObject({ missingAtSourceNotChecked: 'recolha parcial (sinceDays=7)' });
+    expect(b.missingAtSource).toBeUndefined();
+    const c = await run(repos(['group:9']).r, [], { dryRun: true });
+    expect(c.missingAtSource).toBeUndefined();
+    expect(c.missingAtSourceNotChecked).toBeUndefined();
+    const d = await run(repos(null).r);
+    expect(d.missingAtSource).toBeUndefined();
+    // Sem opt-in (colectores com janela de dias, ex. WordPress): nem lê o staging.
+    const e = await run(repos('erro').r, [], { checkMissingAtSource: false });
+    expect(e.missingAtSource).toBeUndefined();
+    expect(e.missingAtSourceNotChecked).toBeUndefined();
   });
 });

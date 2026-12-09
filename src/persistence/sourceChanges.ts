@@ -106,3 +106,42 @@ export async function storedFingerprints(
   }
   return out;
 }
+
+/**
+ * Pendentes que a recolha de hoje já não traz (09/12/2026). SÓ REPORTE: nada é
+ * rejeitado; um humano decide.
+ * - "excluded": o item continua na fonte mas o colector excluiu-o agora (ex.:
+ *   inactive_group, cancelled, past_event), com o motivo do colector;
+ * - "gone": nem item nem erro com esse id (removido da fonte).
+ * Só se verifica com uma recolha completa: vazia, com erros sem item (página
+ * que falhou) ou com mais de metade das pendentes em falta → "não verificado".
+ */
+export const MISSING_SUSPICIOUS_FRACTION = 0.5;
+
+export type MissingAtSource =
+  | { status: 'checked'; gone: string[]; excluded: Array<{ source_item_id: string; reason: string }> }
+  | { status: 'not_checked'; reason: string };
+
+export function missingFromSource(
+  pendingIds: readonly string[],
+  collected: { items: ReadonlyArray<{ source_item_id: string }>; errors: ReadonlyArray<{ message: string; source_item_id: string | null }> },
+): MissingAtSource {
+  if (collected.items.length === 0) return { status: 'not_checked', reason: 'recolha vazia' };
+  const pageErrors = collected.errors.filter((e) => !e.source_item_id).length;
+  if (pageErrors > 0) return { status: 'not_checked', reason: `recolha incompleta (${pageErrors} erro(s) sem item)` };
+  const present = new Set(collected.items.map((i) => i.source_item_id));
+  const skipped = new Map<string, string>();
+  for (const e of collected.errors) if (e.source_item_id && !skipped.has(e.source_item_id)) skipped.set(e.source_item_id, e.message.replace(/^skip:/, ''));
+  const pending = [...new Set(pendingIds)].sort();
+  const gone: string[] = [];
+  const excluded: Array<{ source_item_id: string; reason: string }> = [];
+  for (const id of pending) {
+    if (present.has(id)) continue;
+    const reason = skipped.get(id);
+    if (reason) excluded.push({ source_item_id: id, reason }); else gone.push(id);
+  }
+  if (pending.length >= 10 && gone.length > pending.length * MISSING_SUSPICIOUS_FRACTION) {
+    return { status: 'not_checked', reason: `recolha suspeita: faltariam ${gone.length} de ${pending.length} pendentes` };
+  }
+  return { status: 'checked', gone, excluded };
+}

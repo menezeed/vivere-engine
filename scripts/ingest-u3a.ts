@@ -79,7 +79,7 @@ export async function main(argv: readonly string[] = process.argv): Promise<void
   console.log(`\n=== u3a Richmond — ${dryRun ? 'DRY-RUN (sem escrita)' : 'ESCRITA EM STAGING'} — produto ${cfg.product_key}, hoje ${today} (${cfg.timezone}) ===`);
 
   const venueSummary = await orchestrator.runVenueIngestion(collector.venueCollector(), cfg, VIVERE_60_PLUS_UK_TEST_VENUE_FILTER_RULES, { dryRun });
-  const activitySummary = await orchestrator.runActivityIngestion(collector.activityCollector(), cfg, { dryRun, knownStagedIds });
+  const activitySummary = await orchestrator.runActivityIngestion(collector.activityCollector(), cfg, { dryRun, knownStagedIds, checkMissingAtSource: true });
 
   // Relatório (dados já sanitizados pelo collector; re-lidos da cache, sem novos pedidos).
   const venues = await collector.collectVenues();

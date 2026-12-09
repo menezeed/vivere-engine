@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PersistedRawActivityItem } from '../types/persistenceTypes';
 import type { RecurrenceDetectedItem } from '../../pipeline/stages/02-recurrence-detection';
 import { logger } from '../../lib/logger';
-import { stagedCountsBySeries } from '../stagingState';
+import { stagedCountsBySeries, stagingRowsForProduct } from '../stagingState';
 import { storedFingerprints, type SourceFingerprint } from '../sourceChanges';
 
 /**
@@ -39,6 +39,13 @@ export class ActivityStagingRepository {
   /** Ver IActivityStagingRepository.storedFingerprintsBySourceItem (só leitura). */
   storedFingerprintsBySourceItem(sourceKey: string, productKey: string, sourceItemIds: readonly string[]): Promise<Map<string, SourceFingerprint>> {
     return storedFingerprints(this.db, sourceKey, productKey, sourceItemIds);
+  }
+
+  /** Ver IActivityStagingRepository.pendingSourceItemIds (só leitura, completa ou erro). */
+  async pendingSourceItemIds(sourceKey: string, productKey: string): Promise<string[]> {
+    return (await stagingRowsForProduct(this.db, productKey))
+      .filter((r) => r.source_key === sourceKey && r.proposal_status === 'pending_review')
+      .map((r) => r.source_item_id);
   }
 
   async insertBatch(
