@@ -305,3 +305,17 @@ Arruma a fila `pending_review` de um produto auditado em três grupos, com os mo
 - **Séries sem datas futuras** ficam em atenção, não em "não elegível": a fonte pode estar desactualizada (ex.: FiSH sem recolha desde 05/12/2026).
 - `checks` mostra o que não bloqueia o grupo, mas o revisor tem de ver: lista de espera; "confirmar custos e condições na fonte" em todas as prontas (o dataset raramente tem custos da actividade).
 - As rejeitadas por revisão humana ficam no separador de estado "Rejeitadas" (`decided`).
+
+## 11. Revisão 60+ em lote (Admin, 09/12/2026)
+
+`POST /api/activities/eligibility-reviews/batch` (reviewer, admin; mesma regra de papéis da revisão individual).
+
+```json
+{ "activity_ids": ["<uuid>", "..."], "review": { "classification": "...", "confidence": "...", "evidence_text": "...", "availability": "...", "verified_at": "AAAA-MM-DD", "evidence_url": "(opcional)" } }
+```
+
+- **Decisão humana.** O revisor escolhe as actividades e escreve uma fundamentação. Cada actividade recebe o seu próprio registo de auditoria (append-only), com a sua chave (fonte, id, URL) e o revisor. **Não muda `proposal_status`** e não aprova nada.
+- **URL de evidência.** Sem `evidence_url`, cada registo usa a página https da fonte da própria actividade (`external_url`).
+- **Tudo ou nada na validação.** Até 50 ids, UUID e sem repetidos. Cada uma tem de existir, ser do mesmo produto auditado, estar `pending_review` e ter chave de fonte. As regras do formulário são as da revisão individual. Se uma falhar, nada é gravado: `400` com `issues` a dizer qual e porquê.
+- **Falha a meio da gravação** (rede ou BD): `500` com `inserted`, as que ficaram gravadas, que nunca ficam escondidas.
+- **Admin.** No separador "Pendentes" de um produto auditado, ao seleccionar actividades na página aparece "Rever 60+ em lote (N)". O formulário mostra a lista e pré-preenche a proposta automática só se for igual em todas. Exige a confirmação explícita de que a evidência se aplica às N actividades.

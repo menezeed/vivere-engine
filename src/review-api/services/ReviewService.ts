@@ -10,6 +10,7 @@ import {
   type EligibilityReviewRow,
 } from '../eligibility/humanReview';
 import { triageActivity, TRIAGE_GROUPS, type Triage, type TriageGroup } from '../eligibility/triage';
+import { BatchInsertError, parseBatchReviewBody, planBatchReview, type BatchTarget } from '../eligibility/batchReview';
 import { scheduleFacts, type ActivityKeyRow } from '../repositories/ActivityReviewRepository';
 
 /** Data de hoje em Londres (AAAA-MM-DD): a triagem compara datas da fonte no fuso do produto. */
@@ -162,6 +163,43 @@ export class ReviewService {
       reviewed_by: user.id,
       reviewed_role: user.role === 'admin' ? 'admin' : 'reviewer',
     });
+  }
+
+  /**
+   * Revisão 60+ em lote (decisão humana, um registo de auditoria por
+   * actividade). Tudo ou nada na validação; nunca muda proposal_status.
+   */
+  async submitEligibilityReviewBatch(body: unknown, user: AuthUser): Promise<{ inserted: string[] }> {
+    this.assertRole('approve', user);
+    const el = this.eligibility;
+    if (!el?.reviews) throw new InvalidQueryError('Revisão de elegibilidade indisponível neste ambiente');
+    const req = parseBatchReviewBody(body);
+    const found = new Map<string, BatchTarget>();
+    for (const id of req.activity_ids) {
+      const a = await this.activityRepo.getById(id);
+      if (a) found.set(id, { id: a.id, title: a.title ?? null, product_key: a.product_key, proposal_status: a.proposal_status,
+        source_key: a.source_key ?? null, source_item_id: a.source_item_id ?? null, external_url: a.external_url ?? null });
+    }
+    const plan = planBatchReview(req, found, (p) => el.index.covers(p), this.now());
+    const inserted: string[] = [];
+    for (const { target, input } of plan) {
+      try {
+        await el.reviews.insert({
+          ...input,
+          activity_staging_id: target.id,
+          product_key: target.product_key,
+          source_key: target.source_key!,
+          source_item_id: target.source_item_id!,
+          external_url: target.external_url,
+          reviewed_by: user.id,
+          reviewed_role: user.role === 'admin' ? 'admin' : 'reviewer',
+        });
+      } catch (err) {
+        throw new BatchInsertError(`gravadas ${inserted.length} de ${plan.length}: ${err instanceof Error ? err.message : String(err)}`, inserted);
+      }
+      inserted.push(target.id);
+    }
+    return { inserted };
   }
 
   /**

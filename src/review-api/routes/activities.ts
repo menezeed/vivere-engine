@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { ReviewService } from '../services/ReviewService';
 import { NotFoundError, ForbiddenError, InvalidQueryError, EligibilityBlockedError } from '../services/ReviewService';
 import { ReviewValidationError } from '../eligibility/humanReview';
+import { BatchInsertError } from '../eligibility/batchReview';
 import { parseEligibilityFilter } from '../eligibility/eligibilityAudit';
 import { parseTriageFilter } from '../eligibility/triage';
 import type { AuthUser } from '../types/reviewTypes';
@@ -13,6 +14,27 @@ type Env = { Variables: { user: AuthUser } };
 
 export function activityRoutes(reviewService: ReviewService): Hono<Env> {
   const router = new Hono<Env>();
+
+  // Revisão 60+ em lote. Registada ANTES da guarda de UUID em /:id/* (o segmento não é um id).
+  router.post('/eligibility-reviews/batch', async (c) => {
+    const user = c.get('user');
+    let body: unknown;
+    try { body = await c.req.json(); } catch { return c.json({ error: 'Corpo JSON inválido' }, 400); }
+    try {
+      const { inserted } = await reviewService.submitEligibilityReviewBatch(body, user);
+      return c.json({ data: { inserted, count: inserted.length } }, 201);
+    } catch (err) {
+      if (err instanceof ReviewValidationError) return c.json({ error: err.message, issues: err.issues }, 400);
+      if (err instanceof InvalidQueryError) return c.json({ error: err.message }, 400);
+      if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
+      if (err instanceof BatchInsertError) {
+        logger.error({ err, userId: user.id, inserted: err.inserted.length }, 'eligibility review batch partial');
+        return c.json({ error: 'Gravação interrompida: algumas revisões ficaram gravadas', inserted: err.inserted }, 500);
+      }
+      logger.error({ err, userId: user.id }, 'eligibility review batch error');
+      return c.json({ error: 'Erro interno do servidor' }, 500);
+    }
+  });
   // :id tem de ser UUID → 400 (sem consultar a base). Depois de auth/papéis.
   router.use('/:id', requireUuidParam('id'));
   router.use('/:id/*', requireUuidParam('id'));

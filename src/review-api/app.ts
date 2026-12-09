@@ -60,6 +60,7 @@ export const MUTATION_ROLE_MATRIX: ReadonlyArray<{ method: 'PATCH' | 'POST'; pat
   { method: 'PATCH', path: '/api/entity-resolution/:activityId/propose-new', roles: ER_ACTION_ROLES.proposeNew },
   // Issue #62: revisão humana de elegibilidade 60+ (mesmos papéis que aprovam).
   { method: 'POST',  path: '/api/activities/:id/eligibility-reviews',       roles: ACTION_ROLES.approve },
+  { method: 'POST',  path: '/api/activities/eligibility-reviews/batch',     roles: ACTION_ROLES.approve },
 ];
 
 export function createApp(deps: ReviewApiDeps): Hono {

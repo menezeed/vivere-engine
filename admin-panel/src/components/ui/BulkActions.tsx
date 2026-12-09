@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { CheckSquare, XSquare, ChevronDown } from 'lucide-react';
 
 export interface BulkActionsProps {
@@ -9,6 +10,8 @@ export interface BulkActionsProps {
   onApproveSelected?: () => void;
   onRejectSelected?: () => void;
   batchEnabled?: boolean;   // false por defeito até PATCH /api/venues/batch existir
+  /** Acções que já existem em lote (ex.: revisão 60+), mostradas antes das outras. */
+  extraActions?: ReactNode;
 }
 
 export function BulkActions({
@@ -19,6 +22,7 @@ export function BulkActions({
   onApproveSelected,
   onRejectSelected,
   batchEnabled = false,
+  extraActions,
 }: BulkActionsProps) {
   if (selectedCount === 0) return null;
 
@@ -52,6 +56,8 @@ export function BulkActions({
       </button>
 
       <div className="h-4 w-px bg-white/20" />
+
+      {extraActions}
 
       {/* Acções em massa — desactivadas até batch API existir */}
       {batchEnabled ? (

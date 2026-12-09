@@ -19,6 +19,8 @@ import { FILTER_OPTIONS, parseFilterParam } from '@/components/eligibility/eligi
 import { useDebounce } from '@/hooks/useDebounce';
 import { Badge } from '@/components/ui/index';
 import { ActivityReviewPanel } from '@/components/triage/ActivityReviewPanel';
+import { BatchEligibilityReviewDialog } from '@/components/eligibility/BatchEligibilityReviewDialog';
+import { MAX_BATCH_REVIEW } from '@/components/eligibility/batchReviewView';
 import { neighbours, parseTriageParam, triageSummary, TRIAGE_TABS, TRIAGE_TONE } from '@/components/triage/triageView';
 import { useReviewMutation } from '@/hooks/useReviewMutation';
 import type { AppOutletContext } from '@/types/shell';
@@ -80,6 +82,7 @@ export function ActivitiesPage() {
   const search   = useDebounce(filters.search, 400);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchOpen, setBatchOpen] = useState(false);
 
   const review = useReviewMutation({
     approve: ActivityService.approve,
@@ -111,6 +114,9 @@ export function ActivitiesPage() {
   // Produto com auditoria 60+: a API devolve o bloco eligibility (null = sem auditoria).
   const audited = !!eligibilityFilter || !!triageGroup || (data?.items.some(i => i.eligibility != null) ?? false);
   const counts = data?.triage_counts;
+  // Revisão 60+ em lote: só com as seleccionadas visíveis nesta página (o revisor vê o que vai rever).
+  const selectedItems = data?.items.filter(i => selectedIds.has(i.id)) ?? [];
+  const canBatchReview = audited && status === 'pending_review' && selectedItems.length > 0 && selectedItems.length <= MAX_BATCH_REVIEW;
 
   // Painel de revisão (?open=<id>): anterior/seguinte dentro da página actual.
   const ids = data?.items.map(i => i.id) ?? [];
@@ -272,7 +278,21 @@ export function ActivitiesPage() {
         onSelectAll={() => setSelectedIds(new Set(data?.items.map(a => a.id) ?? []))}
         onClearSelection={() => setSelectedIds(new Set())}
         batchEnabled={false}
+        extraActions={canBatchReview ? (
+          <button onClick={() => setBatchOpen(true)} data-testid="batch-review-button"
+            className="px-3 py-1 bg-vivere-teal hover:opacity-90 rounded text-xs font-medium transition-colors">
+            Rever 60+ em lote ({selectedItems.length})
+          </button>
+        ) : undefined}
       />
+
+      {batchOpen && selectedItems.length > 0 && (
+        <BatchEligibilityReviewDialog
+          items={selectedItems}
+          onClose={() => setBatchOpen(false)}
+          onDone={() => { setBatchOpen(false); setSelectedIds(new Set()); }}
+        />
+      )}
 
       <QueryErrorBanner error={error} />
 

@@ -62,6 +62,7 @@ const svc = {
   reviewActivity: vi.fn(async () => undefined),
   listEligibilityReviews:  vi.fn(async () => []),
   submitEligibilityReview: vi.fn(async () => ({ id: 'r1' })),
+  submitEligibilityReviewBatch: vi.fn(async () => ({ inserted: ['00000000-0000-4000-8000-0000000000a1'] })),
 };
 const er = {
   getHealth:      vi.fn(async () => ({ status: 'ok' })),
@@ -410,6 +411,7 @@ describe('rotas PATCH', () => {
 
 const POST_CASES: Array<{ path: string; allowed: UserRole[]; mock: ReturnType<typeof vi.fn>; body?: unknown }> = [
   { path: '/api/activities/00000000-0000-4000-8000-0000000000a1/eligibility-reviews', allowed: ['reviewer', 'admin'], mock: svc.submitEligibilityReview, body: { classification: 'unclear' } },
+  { path: '/api/activities/eligibility-reviews/batch', allowed: ['reviewer', 'admin'], mock: svc.submitEligibilityReviewBatch, body: { activity_ids: [], review: {} } },
 ];
 
 describe('rotas POST', () => {
@@ -435,6 +437,23 @@ describe('rotas POST', () => {
     const res = await call('POST', '/api/activities/00000000-0000-4000-8000-0000000000a1/eligibility-reviews', await tokenFor('reviewer'), {});
     expect(res.status).toBe(400);
     expect((await res.json()).issues).toEqual(['evidence_text é obrigatório']);
+  });
+
+  it('lote: o segmento fixo não passa pela guarda de UUID; 400 com problemas; falha a meio → 500 com o que ficou gravado', async () => {
+    const { ReviewValidationError } = await import('../eligibility/humanReview');
+    const { BatchInsertError } = await import('../eligibility/batchReview');
+    const path = '/api/activities/eligibility-reviews/batch';
+    const ok = await call('POST', path, await tokenFor('reviewer'), { activity_ids: ['x'], review: {} });
+    expect(ok.status).toBe(201);
+    expect((await ok.json()).data).toEqual({ inserted: ['00000000-0000-4000-8000-0000000000a1'], count: 1 });
+    svc.submitEligibilityReviewBatch.mockRejectedValueOnce(new ReviewValidationError(['x: já decidida (approved)']));
+    const bad = await call('POST', path, await tokenFor('reviewer'), {});
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).issues).toEqual(['x: já decidida (approved)']);
+    svc.submitEligibilityReviewBatch.mockRejectedValueOnce(new BatchInsertError('gravadas 1 de 2: boom', ['a']));
+    const part = await call('POST', path, await tokenFor('admin'), {});
+    expect(part.status).toBe(500);
+    expect((await part.json()).inserted).toEqual(['a']);
   });
 
   it('histórico: leitura para qualquer papel válido (viewer incluído)', async () => {
@@ -467,7 +486,7 @@ describe('matriz de permissões', () => {
 
   it('a matriz coincide com os casos testados (mesmas rotas, mesmos papéis)', () => {
     const toPattern = (p: string) => p
-      .replace(/^\/api\/(venues|activities)\/[^/]+\//, '/api/$1/:id/')
+      .replace(/^\/api\/(venues|activities)\/(?!eligibility-reviews\/)[^/]+\//, '/api/$1/:id/')
       .replace(/^\/api\/entity-resolution\/[^/]+\//, '/api/entity-resolution/:activityId/');
     const fromCases = [...PATCH_CASES, ...POST_CASES].map((c) => `${toPattern(c.path)} ${[...c.allowed].sort().join(',')}`).sort();
     const fromMatrix = MUTATION_ROLE_MATRIX.map((m) => `${m.path} ${[...m.roles].sort().join(',')}`).sort();

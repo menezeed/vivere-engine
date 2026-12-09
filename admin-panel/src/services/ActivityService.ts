@@ -62,4 +62,12 @@ export const ActivityService = {
     });
     return res.data;
   },
+
+  /** Revisão 60+ em lote: um registo por actividade (não aprova). Tudo ou nada na validação. */
+  async submitEligibilityReviewBatch(body: { activity_ids: string[]; review: Record<string, unknown> }): Promise<{ inserted: string[]; count: number }> {
+    const res = await apiRequest<{ data: { inserted: string[]; count: number } }>('/api/activities/eligibility-reviews/batch', {
+      method: 'POST', body: JSON.stringify(body),
+    });
+    return res.data;
+  },
 };
