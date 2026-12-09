@@ -68,13 +68,33 @@ describe('main', () => {
     const f = join(dir, 'snap.json');
     writeFileSync(f, JSON.stringify(snap));
     const r = await main([`--product-key=${P}`, `--out=${dir}`, `--from-snapshot=${f}`], () => { throw new Error('não deve ligar à BD'); });
-    expect(r.summary).toMatchObject({ total: 2, safe: 1, not_found: 1 });
+    expect(r!.summary).toMatchObject({ total: 2, safe: 1, not_found: 1 });
     const json = JSON.parse(readFileSync(join(dir, 'previa-venues.json'), 'utf8'));
     expect(json.read_only).toBe(true);
     const md = readFileSync(join(dir, 'previa-venues.md'), 'utf8');
     expect(md).toContain('Só leitura');
     expect(md).toContain('| Walking | ETNA | ETNA |');
     expect(md).toContain('"Teddington" é uma localidade');
+    expect(md).toContain('## Plano de escrita (o que --apply gravaria; nada foi gravado)');
+    expect(md).toContain('--esperado=1');
+    expect(md).toContain('| Walking (`a1`) | ETNA |');
+    const plano = JSON.parse(readFileSync(join(dir, 'plano-escrita.json'), 'utf8'));
+    expect(plano).toMatchObject({ written: false, held: 0, plan: [{ activity_id: 'a1', venue_id: 'v1' }] });
+  });
+
+  it('--apply relê o staging: número diferente do aprovado → nada escrito; igual → escreve, regista e verifica', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'venues-'));
+    const tables = { activities_staging: { data: [ACT], count: 1 }, venues_staging: { data: [VEN], count: 1 }, venue_resolution_decisions: { data: [], count: 0 } };
+    const a = fakeDb(tables);
+    await expect(main([`--product-key=${P}`, `--out=${dir}`, '--apply', '--confirm=staging', '--esperado=2'], () => a.db)).rejects.toThrow(/plano com 1 associações, aprovadas 2/);
+    expect(a.calls.some(c => c[0] === 'update')).toBe(false);
+
+    // A BD falsa devolve a linha ainda 'unresolved' na releitura: a verificação tem de o apanhar.
+    const b = fakeDb(tables);
+    await expect(main([`--product-key=${P}`, `--out=${dir}`, '--apply', '--confirm=staging', '--esperado=1'], () => b.db)).rejects.toThrow(/verificação falhou em 1: a1 \(desfazer com --desfazer=/);
+    expect(b.calls).toContainEqual(['update', { venue_resolution_status: 'matched', resolved_venue_staging_id: 'v1', resolution_confidence: 1 }]);
+    const rec = JSON.parse(readFileSync(join(dir, 'aplicacao-venues.json'), 'utf8'));
+    expect(rec).toMatchObject({ product_key: P, applied: [{ activity_id: 'a1', venue_id: 'v1' }], verification: { ok: 0, divergent: ['a1'] } });
   });
 
   it('argumentos em falta ou configuração de outro produto → erro', async () => {
