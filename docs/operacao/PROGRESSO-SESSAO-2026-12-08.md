@@ -86,3 +86,26 @@ O vigia (#93), testado com estas execuções reais:
 1. Integrar #88, #93 e #91.
 2. Autorizar a escrita das 13 associações seguras.
 3. Rever os 15 venues pendentes pela ordem de impacto do relatório. A seguir, confirmar 60+ nos grupos u3a com o painel do #90; é esse o bloqueio que resta para a fila ficar "pronta".
+
+## Continuação a 09/12/2026 (depois do reinício)
+
+Nada foi integrado, gravado no staging ou feito na produção. O staging foi lido só com SELECT.
+
+| PR | O que mudou | Estado |
+|---|---|---|
+| **#99** (novo) | O teste de rollback tinha a data 2026-12-07 fixa e `archive()` usa o relógio real: a suite falhava desde 09/12 em `main` e em todos os PRs. Só o teste muda. | CI verde. **Integrar primeiro** |
+| #91 | Plano de escrita exacto; `--esperado=<N>` obrigatório; pós-verificação; `--desfazer`. A re-ingestão não desfaz associações (`ON CONFLICT DO NOTHING`; o ER só relê `unresolved`/`ambiguous`). | CI verde |
+| #95 | Pendentes que a fonte já não traz: removidas, ou agora excluídas pelo colector (com o motivo). Opt-in só para u3a; recolha incompleta ou suspeita = "não verificado". | CI verde |
+| **#100** (novo, sobre o #98) | Revisão 60+ em lote: decisão humana, um registo de auditoria por actividade, tudo ou nada, nunca muda `proposal_status`. | CI verde |
+| #96 | `FILA-REVISAO-RICHMOND-2026-12-09.md`: elegibilidade u3a contra o staging e ordem de trabalho. | CI verde |
+
+**Verificações**
+- #88, #93 e #91 são independentes entre si. Com o #99, a integração local dos quatro passa (2683 testes).
+- Integração local de todos os ramos (11), num ramo temporário que não foi enviado: sem conflitos; typecheck do Engine e do Admin limpos; 2769 testes passam.
+
+**Factos novos**
+- O staging não mudou desde 07/12.
+- As 13 associações seguras reais: ETNA (Chess, Drama Group The 3rd Act, IT Help, Mahjong, Philosophy, Politics and Current Affairs 1, Scrabble 1, **Seated Exercise**, Tomorrow's World, Writer's Circle) e Greenwood (Men's e Women's Social Group, Parkinson's Exercise Class).
+- **Seated Exercise** tem 60+ confirmado por um humano. Com o #92 aparece logo em "Prontas" (simulado com `triageActivity`). Para ser publicável, falta gravar a associação.
+- O dataset auditado cobre 133 das 134 u3a pendentes, sem URLs mudados. A excepção é `group:1251`, Writer's Circle (item novo).
+- O instantâneo de 08/12 em `venues-real` tem ids pseudonimizados; os números reais confirmam-se no staging.
