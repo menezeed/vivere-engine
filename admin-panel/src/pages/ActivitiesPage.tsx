@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import { Calendar } from 'lucide-react';
@@ -17,6 +17,9 @@ import { clampPage } from '@/hooks/urlFilterParams';
 import { AudienceRestrictionBadge, EligibilityBadge, EligibilityNotice } from '@/components/eligibility/EligibilityPanel';
 import { FILTER_OPTIONS, parseFilterParam } from '@/components/eligibility/eligibilityView';
 import { useDebounce } from '@/hooks/useDebounce';
+import { Badge } from '@/components/ui/index';
+import { ActivityReviewPanel } from '@/components/triage/ActivityReviewPanel';
+import { neighbours, parseTriageParam, triageSummary, TRIAGE_TABS, TRIAGE_TONE } from '@/components/triage/triageView';
 import { useReviewMutation } from '@/hooks/useReviewMutation';
 import type { AppOutletContext } from '@/types/shell';
 import type { ProposalStatus } from '@/types/review';
@@ -54,6 +57,8 @@ export function ActivitiesPage() {
     search:           undefined as string | undefined,
     venue_resolution: undefined as string | undefined,
     eligibility:      undefined as string | undefined,
+    triage:           undefined as string | undefined,
+    open:             undefined as string | undefined,
     pageSize:         '20',
     sort:             'created_at',
     order:            'desc',
@@ -64,11 +69,13 @@ export function ActivitiesPage() {
   useEffect(() => {
     if (lastProduct.current === productKey) return;
     lastProduct.current = productKey;
-    if (filters.eligibility) setFilter('eligibility', undefined);
-  }, [productKey, filters.eligibility, setFilter]);
+    if (filters.eligibility || filters.triage || filters.open) setFilters({ eligibility: undefined, triage: undefined, open: undefined });
+  }, [productKey, filters.eligibility, filters.triage, filters.open, setFilters]);
   const eligibilityFilter = parseFilterParam(filters.eligibility);
 
   const status   = (filters.status ?? 'pending_review') as ProposalStatus;
+  // Triagem: só na fila pending_review (os outros estados já foram decididos).
+  const triageGroup = status === 'pending_review' ? parseTriageParam(filters.triage) : undefined;
   const pageSize = Number(filters.pageSize ?? 20);
   const search   = useDebounce(filters.search, 400);
 
@@ -87,19 +94,33 @@ export function ActivitiesPage() {
   });
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['activities', productKey, status, page, pageSize, search, filters.venue_resolution, eligibilityFilter, filters.sort, filters.order],
+    queryKey: ['activities', productKey, status, page, pageSize, search, filters.venue_resolution, eligibilityFilter, triageGroup, filters.sort, filters.order],
     queryFn: () => ActivityService.list({
       status, product_key: productKey, page, pageSize,
       search:           search || undefined,
       venue_resolution: filters.venue_resolution || undefined,
       eligibility:      eligibilityFilter,
+      // with_triage é ignorado fora de produtos auditados (sem triagem nem contagens).
+      ...(triageGroup ? { triage: triageGroup } : {}),
+      ...(status === 'pending_review' ? { with_triage: '1' as const } : {}),
       sort:             filters.sort,
       order:            filters.order as 'asc' | 'desc',
     }),
   });
 
   // Produto com auditoria 60+: a API devolve o bloco eligibility (null = sem auditoria).
-  const audited = !!eligibilityFilter || (data?.items.some(i => i.eligibility != null) ?? false);
+  const audited = !!eligibilityFilter || !!triageGroup || (data?.items.some(i => i.eligibility != null) ?? false);
+  const counts = data?.triage_counts;
+
+  // Painel de revisão (?open=<id>): anterior/seguinte dentro da página actual.
+  const ids = data?.items.map(i => i.id) ?? [];
+  // Depois de aprovar/rejeitar, a actividade sai da fila: mantém os últimos vizinhos para continuar com →.
+  const lastNav = useRef<{ id?: string; prev: string | null; next: string | null }>({ prev: null, next: null });
+  const found = neighbours(ids, filters.open);
+  if (found.position !== null) lastNav.current = { id: filters.open, prev: found.prev, next: found.next };
+  const nav = found.position !== null || lastNav.current.id !== filters.open ? found : { ...lastNav.current, position: null };
+  const openPanel = useCallback((id: string) => setFilters({ open: id, page: String(page) }), [setFilters, page]);
+  const closePanel = useCallback(() => setFilters({ open: undefined, page: String(page) }), [setFilters, page]);
   const filterDefs: FilterDef[] = audited
     ? [...FILTER_DEFS, { key: 'eligibility', label: 'Elegibilidade 60+', type: 'select', width: 'w-52', options: FILTER_OPTIONS }]
     : FILTER_DEFS;
@@ -126,6 +147,19 @@ export function ActivitiesPage() {
     ...(audited ? [{
       key: 'eligibility', header: '60+',
       render: (row: ActivityStagingItem) => <EligibilityBadge eligibility={row.eligibility} />,
+    }] : []),
+    ...(counts ? [{
+      key: 'triage', header: 'Triagem',
+      render: (row: ActivityStagingItem) => {
+        const s = triageSummary(row.triage);
+        if (!row.triage || row.triage.group === 'decided') return null;
+        return (
+          <div className="max-w-[220px]">
+            <Badge variant={TRIAGE_TONE[row.triage.group]}>{TRIAGE_TABS.find(t => t.value === row.triage!.group)!.label}</Badge>
+            {s && <p className="text-xs text-gray-500 mt-0.5 truncate" title={[...row.triage.reasons, ...row.triage.checks].join(' · ')}>{s}</p>}
+          </div>
+        );
+      },
     }] : []),
     {
       key: 'venue_mention', header: 'Venue',
@@ -203,6 +237,28 @@ export function ActivitiesPage() {
 
       {audited && <EligibilityNotice />}
 
+      {/* Triagem da fila: só sugestão, a decisão é sempre humana */}
+      {status === 'pending_review' && counts && (
+        <div className="flex flex-wrap items-center gap-2" data-testid="triage-tabs">
+          <button onClick={() => setFilters({ triage: undefined, open: undefined })}
+            className={`px-3 py-1.5 text-xs rounded-md border ${!triageGroup ? 'bg-vivere-dark text-white border-vivere-dark' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'}`}>
+            Todas ({counts.ready + counts.attention + counts.not_eligible})
+          </button>
+          {TRIAGE_TABS.map(t => (
+            <button key={t.value} title={t.hint} onClick={() => setFilters({ triage: t.value, open: undefined })}
+              className={`px-3 py-1.5 text-xs rounded-md border ${triageGroup === t.value ? 'bg-vivere-dark text-white border-vivere-dark' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'}`}>
+              {t.label} ({counts[t.value]})
+            </button>
+          ))}
+          {triageGroup && <span className="text-xs text-gray-500">{TRIAGE_TABS.find(t => t.value === triageGroup)!.hint}</span>}
+          {triageGroup === 'not_eligible' && (
+            <button onClick={() => setFilters({ status: 'rejected', triage: undefined, open: undefined })} className="text-xs text-vivere-teal hover:underline">
+              Ver rejeitadas por revisão humana
+            </button>
+          )}
+        </div>
+      )}
+
       <FilterBar
         filters={filterDefs}
         values={filterValues}
@@ -234,7 +290,7 @@ export function ActivitiesPage() {
         sortKey={filters.sort}
         sortOrder={filters.order as 'asc' | 'desc'}
         onSort={(key, order) => setFilters({ sort: key, order })}
-        onRowClick={(row) => navigate(`/activities/${row.id}`)}
+        onRowClick={(row) => (counts ? openPanel(row.id) : navigate(`/activities/${row.id}`))}
       />
 
       {data && data.totalPages > 1 && (
@@ -243,6 +299,17 @@ export function ActivitiesPage() {
           totalItems={data.totalItems} totalPages={data.totalPages}
           onPage={setPage}
           onPageSize={(s) => { setFilter('pageSize', String(s)); setPage(1); }}
+        />
+      )}
+
+      {filters.open && (
+        <ActivityReviewPanel
+          id={filters.open}
+          prev={nav.prev} next={nav.next} position={nav.position} total={ids.length}
+          onNavigate={openPanel}
+          onClose={closePanel}
+          onAction={(id, action) => review.mutate(id, action)}
+          isActing={review.isLoading(filters.open)}
         />
       )}
 
