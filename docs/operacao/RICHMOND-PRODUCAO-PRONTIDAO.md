@@ -6,7 +6,7 @@
 
 | Frente | Estado | Evidência |
 |---|---|---|
-| Recolha semanal em staging (u3a e curadoria) | **READY**, em operação | Cron de segunda às 08:00 Europe/London (PR #76); run 47461362415: 0 novos, 0 duplicados, 148 em `pending_review`, 0 decisões alteradas |
+| Recolha semanal em staging (u3a e curadoria) | **READY**, em operação | Cron de segunda às 08:17 Europe/London (PR #76; hora mudada no PR #88); run 47461362415: 0 novos, 0 duplicados, 148 em `pending_review`, 0 decisões alteradas |
 | Deduplicação contra o catálogo publicado | **Integrada na `main` (PR #77)**; activa quando existir o segredo `PROD_CATALOG_PUBLISHABLE_KEY` | §3 |
 | U8 (fuso por região na publicação) | **Integrado na `main` (PR #77)** | §4; testes `u8UkPublication.e2e.test.ts` |
 | Caminho de escrita na produção | **Pronto no código e desactivado** (publicador entre projectos, gates, rollback; migrações em rascunho) | §8 |

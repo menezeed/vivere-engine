@@ -120,9 +120,9 @@ O workflow reutiliza o comando validado (`scripts/run-richmond-weekly.ts`) e o e
 Os campos opcionais `expect_new`, `expect_pending` e `expect_new_venues` funcionam como as opções `--expect-*`.
 
 **Agendamento: ACTIVO** (autorizado pelo PO a 05/12/2026; só staging)
-- **Quando:** segunda às **08:00 Europe/London**.
-  - O cron do GitHub é em UTC, por isso dispara às 07:00 e às 08:00 UTC.
-  - O job `horario` (sem segredos) só deixa seguir o disparo certo: BST = 07:00 UTC, GMT = 08:00 UTC. O outro termina como `skipped`.
+- **Quando:** segunda às **08:17 Europe/London** (era 08:00 até ao PR #88; o disparo de 07/12/2026 às 08:00 não apareceu, e os disparos à hora certa são os mais sujeitos a atraso ou descarte pelo GitHub).
+  - O cron do GitHub é em UTC, por isso dispara às 07:17 e às 08:17 UTC.
+  - O job `horario` (sem segredos) só deixa seguir o disparo certo: BST = 07:17 UTC, GMT = 08:17 UTC. O outro termina como `skipped`.
   - O GitHub pode atrasar os disparos agendados alguns minutos (por vezes mais).
 - **O quê:** é sempre `escrita` com `fontes=disponiveis`.
   - Correm a u3a e a curadoria (Greenwood e Good Neighbours).
@@ -210,7 +210,7 @@ npx tsx --env-file=<ambiente de staging, fora do repo> scripts/run-richmond-week
 2. Integrar o PR do workflow.
 3. Criar o Environment `staging` (ramo `main`) com o segredo `STAGING_SUPABASE_SERVICE_KEY`.
 4. Correr manualmente `preflight` e depois `escrita`. O resultado esperado é 0 erros e nenhuma decisão humana alterada.
-5. Cron activado a 05/12/2026 (segunda 08:00 Europe/London, `fontes=disponiveis`).
+5. Cron activado a 05/12/2026 (segunda 08:00 Europe/London, `fontes=disponiveis`); passou para as 08:17 com o PR #88.
 6. **Revisão humana**, que é independente da recolha:
    - rejeitar os 6 duplicados FiSH;
    - resolver o local do Coffee Corner;
