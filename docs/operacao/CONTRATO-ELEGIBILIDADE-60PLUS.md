@@ -279,3 +279,29 @@ Não há dados a reverter.
 **Admin:**
 - "Sem auditoria (por rever)" (ninguém classificou) é diferente de "Não adequada" (classificada como inadequada).
 - O detalhe tem a acção "Revisar elegibilidade 60+", com o formulário pré-preenchido pela proposta do colector, e a trilha de auditoria.
+
+## 10. Triagem da fila (Admin, 08/12/2026)
+
+Arruma a fila `pending_review` de um produto auditado em três grupos, com os motivos de cada actividade. **Só leitura e só sugestão:** não aprova, não rejeita, não promove e não muda `proposal_status`. "Pronta" não é aprovação, e a guarda 403 de approve/promote mantém-se igual.
+
+**Pedido:** `GET /api/activities?product_key=…&with_triage=1` (ou `&triage=ready,attention,not_eligible` para filtrar no servidor, antes da paginação; combina com `eligibility` por intersecção).
+- Grupo inválido → 400. Produto sem auditoria, ou elegibilidade desligada → 400.
+- Sem `with_triage` nem `triage`, a listagem faz as mesmas consultas de antes.
+
+**Resposta:**
+- `items[].triage = { group, reasons[], checks[] }`. `group` ∈ `ready | attention | not_eligible | decided` (`decided` = já approved, rejected ou promoted; fora da fila).
+- `triage_counts = { ready, attention, not_eligible }`: só a fila `pending_review` do produto, sem os outros filtros.
+- O detalhe (`GET /api/activities/:id`) também traz `triage`.
+
+**Regras** (definição do PO, 08/12/2026; sobre a elegibilidade efectiva: revisão humana válida > dataset):
+
+| Grupo | Quando |
+|---|---|
+| `not_eligible` | Classificação `unsuitable`; evento único com a data já passada ("evento expirado"); título cancelado ou adiado |
+| `attention` | Qualquer motivo: sem avaliação 60+, URL divergente, `likely_suitable` (provável, não confirmado), `unclear`, revisão humana obsoleta ou expirada, público restrito, inscrições fechadas, disponibilidade por confirmar, venue não `matched`, sem horário (nem datas nem recorrência em texto), série sem datas futuras |
+| `ready` | `confirmed_60plus` sem nenhum motivo acima |
+
+- **Horário:** conta com datas (`occurrences`) ou com a recorrência em texto da fonte (`recurrence_text_hint` ou `when_text`; os grupos u3a não têm datas).
+- **Séries sem datas futuras** ficam em atenção, não em "não elegível": a fonte pode estar desactualizada (ex.: FiSH sem recolha desde 05/12/2026).
+- `checks` mostra o que não bloqueia o grupo, mas o revisor tem de ver: lista de espera; "confirmar custos e condições na fonte" em todas as prontas (o dataset raramente tem custos da actividade).
+- As rejeitadas por revisão humana ficam no separador de estado "Rejeitadas" (`decided`).

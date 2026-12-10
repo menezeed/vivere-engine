@@ -17,6 +17,7 @@ import type { EntityResolutionService } from '../services/EntityResolutionServic
 import type { StatsRepository } from '../repositories/StatsRepository';
 import type { IIngestionRunReadRepository } from '../../persistence/types/repositoryInterfaces';
 import type { UserRole } from '../types/reviewTypes';
+import { UK_PILOT_PRODUCT } from '../../collectors/u3a-siteworks/config';
 
 // ── Chaves e tokens de teste ────────────────────────────────────────────────
 
@@ -344,6 +345,29 @@ describe('filtro de elegibilidade (Issue #62)', () => {
   it('valor válido é passado ao serviço', async () => {
     await call('GET', '/api/activities?product_key=vivere-60-plus-uk-test&eligibility=unclear', await tokenFor('viewer'));
     expect(svc.listActivities).toHaveBeenCalledWith(expect.objectContaining({ eligibility: ['unclear'] }));
+  });
+});
+
+describe('triagem do Admin (só leitura)', () => {
+  it('grupo inválido → 400 sem chamar o serviço; sem token 401', async () => {
+    expect((await call('GET', '/api/activities?triage=ready')).status).toBe(401);
+    for (const v of ['approved', 'decided', 'ready,x']) {
+      expect((await call('GET', `/api/activities?triage=${v}`, await tokenFor('viewer'))).status).toBe(400);
+    }
+    expect(svc.listActivities).not.toHaveBeenCalled();
+  });
+
+  it('grupos e with_triage passados ao serviço; sem eles, nada muda no pedido', async () => {
+    const list = (extra: Record<string, string> = {}) =>
+      `/api/activities?${new URLSearchParams({ product_key: UK_PILOT_PRODUCT, ...extra })}`;
+    await call('GET', list({ triage: 'ready,attention' }), await tokenFor('viewer'));
+    expect(svc.listActivities).toHaveBeenLastCalledWith(expect.objectContaining({ triage: ['ready', 'attention'] }));
+    await call('GET', list({ with_triage: '1' }), await tokenFor('viewer'));
+    expect(svc.listActivities).toHaveBeenLastCalledWith(expect.objectContaining({ withTriage: true }));
+    await call('GET', list(), await tokenFor('viewer'));
+    const last = (svc.listActivities.mock.calls.at(-1) as unknown as [Record<string, unknown>])[0];
+    expect(last).not.toHaveProperty('triage');
+    expect(last).not.toHaveProperty('withTriage');
   });
 });
 
