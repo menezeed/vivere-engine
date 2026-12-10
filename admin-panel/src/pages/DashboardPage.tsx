@@ -9,7 +9,7 @@ import { StatCard, SectionCard } from '@/components/ui/Cards';
 import { Skeleton } from '@/components/ui/index';
 import { timeAgo, formatDateTime, formatUSD } from '@/lib/formatters';
 import type { AppOutletContext } from '@/types/shell';
-import type { SourceStatus } from '@/types/stats';
+import { outcomeLabel, type RunOutcome, type SourceStatus } from '@/types/stats';
 
 // ── Helpers ────────────────────────────────────────────────────
 
@@ -133,7 +133,7 @@ function QuickActions({ stats }: { stats: any }) {
     },
     {
       label: 'Rever Actividades',
-      desc: `${stats?.activities.pending_review ?? '—'} pendentes`,
+      desc: `${stats?.activities.pending_review ?? '—'} pendentes${stats?.activities.new_last_7_days ? ` · ${stats.activities.new_last_7_days} novas em 7 dias` : ''}`,
       href: '/activities?status=pending_review',
       color: 'bg-amber-50 text-amber-700 hover:bg-amber-100',
     },
@@ -248,6 +248,7 @@ function SourcesCard({ sources, loading }: { sources: SourceStatus[]; loading: b
                 ) : (
                   <Zap size={14} className="text-yellow-500" />
                 )}
+                <OutcomeBadge outcome={source.outcome} newItems={source.new_items} />
                 {source.last_run_errors > 0 && (
                   <span className="text-xs text-red-500 bg-red-50 px-1.5 py-0.5 rounded">
                     {source.last_run_errors} erros
@@ -260,6 +261,14 @@ function SourcesCard({ sources, loading }: { sources: SourceStatus[]; loading: b
       )}
     </SectionCard>
   );
+}
+
+/** Resultado da execução: N novas, sem novidades (não é falha), falhou, a correr. */
+function OutcomeBadge({ outcome, newItems }: { outcome: RunOutcome | null | undefined; newItems: number | null | undefined }) {
+  const o = outcomeLabel(outcome, newItems);
+  if (!o) return null;
+  const cls = { green: 'text-green-700 bg-green-50', gray: 'text-gray-600 bg-gray-100', red: 'text-red-600 bg-red-50', yellow: 'text-amber-700 bg-amber-50' }[o.tone];
+  return <span className={`text-xs px-1.5 py-0.5 rounded ${cls}`} data-testid="run-outcome">{o.label}</span>;
 }
 
 // ── Secção: Última Ingestão ────────────────────────────────────
@@ -291,6 +300,7 @@ function LastRunCard({ ingestion, loading }: { ingestion: any; loading: boolean 
           <p className="text-xs text-gray-400">
             {ingestion.last_run_items} itens · {formatDateTime(ingestion.last_run_at)}
           </p>
+          <OutcomeBadge outcome={ingestion.last_run_outcome} newItems={ingestion.last_run_new_items} />
           {!ok && ingestion.last_run_status && (
             <div className="flex items-center gap-1.5 text-xs text-red-600 bg-red-50 px-3 py-2 rounded-lg mt-2">
               <AlertTriangle size={12} />
