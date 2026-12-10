@@ -15,6 +15,12 @@ export interface U3aSourceConfig extends SourceConfigContract {
   readonly region_label: string;  // source_region_label dos venues (gate geográfico)
   readonly timezone: string;      // horas da fonte são locais deste fuso (não convertidas)
   readonly user_agent: string;
+  /**
+   * Evidência da organização para a proposta automática de elegibilidade dos
+   * itens NOVOS (mesma conclusão da auditoria da Issue #60: a u3a não tem limite
+   * de idade, por isso nunca confirmed_60plus só por ser da u3a).
+   */
+  readonly organisation_evidence: string;
 }
 
 const region = getRegion('richmond_upon_thames');
@@ -29,6 +35,7 @@ export const U3A_RICHMOND_CONFIG: U3aSourceConfig = {
   region_label: region.city_label,
   timezone: regionLocale(region).timezone,
   user_agent: 'VivereEngine/1.0 (u3a pilot; read-only)',
+  organisation_evidence: 'A Richmond upon Thames u3a descreve-se como "a co-operative of older people"; a u3a não tem limite de idade (adesão: não estar a trabalhar a tempo inteiro).',
   // ADR-0022 — o gate geográfico aplica-se aos venues (com lat/lng do postcodes.io).
   regions: [{ display_label: region.city_label, lat: geo.center.lat, lng: geo.center.lng, radius_m: geo.radius_m }],
 };

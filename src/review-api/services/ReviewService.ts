@@ -202,7 +202,7 @@ export class ReviewService {
     return out;
   }
 
-  private triageOf(a: Pick<ActivityKeyRow, 'proposal_status' | 'venue_resolution_status' | 'title' | 'occurrence_count' | 'last_date' | 'has_recurrence_text' | 'audience_restriction'> & { venue_proposal?: import('../eligibility/triage').TriageInput['venue_proposal'] }, eligibility: EligibilitySummary | null): Triage {
+  private triageOf(a: Pick<ActivityKeyRow, 'proposal_status' | 'venue_resolution_status' | 'title' | 'occurrence_count' | 'last_date' | 'has_recurrence_text' | 'audience_restriction' | 'proposed_classification'> & { venue_proposal?: import('../eligibility/triage').TriageInput['venue_proposal'] }, eligibility: EligibilitySummary | null): Triage {
     return triageActivity({
       proposal_status: a.proposal_status ?? 'pending_review',
       venue_resolution_status: a.venue_resolution_status ?? 'unresolved',
@@ -210,6 +210,7 @@ export class ReviewService {
       occurrence_count: a.occurrence_count ?? 0,
       last_date: a.last_date ?? null,
       has_recurrence_text: a.has_recurrence_text ?? false,
+      proposed_classification: a.proposed_classification ?? null,
       today: londonToday(this.now()),
       audience_restriction: a.audience_restriction ?? null,
       venue_proposal: a.venue_proposal ?? null,
@@ -264,6 +265,7 @@ export class ReviewService {
       ? (await el.venueProposals(activity.product_key)).get(activity.id) ?? null : null;
     const triage = eff ? this.triageOf({
       ...activity, title: activity.title ?? null, audience_restriction: activity.audience_restriction ?? null, venue_proposal: venueProposal,
+      proposed_classification: ((payload['eligibility_proposal'] as Record<string, unknown> | undefined)?.['classification'] as string | undefined) ?? null,
       ...scheduleFacts(activity.occurrences ?? [], activity.recurrence_text_hint, payload['when_text']),
     }, eff) : undefined;
     return { ...activity, eligibility: detail && eff ? { ...detail, ...eff } : null, ...(triage ? { triage } : {}) };

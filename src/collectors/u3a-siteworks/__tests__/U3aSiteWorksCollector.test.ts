@@ -139,6 +139,17 @@ describe('U3aSiteWorksCollector — actividades', () => {
     expect(items[2]!.venue_mention).toBeNull(); // "Various locations"
   });
 
+  it('proposta automática de elegibilidade nos itens novos: provável (u3a sem limite de idade), nunca confirmada só por ser u3a', async () => {
+    const { c } = make();
+    const { items } = await c.collectActivities();
+    for (const i of items) {
+      const p = i.raw_payload['eligibility_proposal'] as { classification: string; evidence: string; human_review_notes: string[] };
+      expect(p.classification, i.source_item_id).toBe('likely_suitable');
+      expect(p.evidence).toContain('co-operative of older people');
+      expect(p.human_review_notes[0]).toMatch(/Proposta automática/);
+    }
+  });
+
   it('identificador estável do venue (venue_source_item_id) só com um registo u3a_venue do mesmo nome', async () => {
     const { c } = make();
     const { items } = await c.collectActivities();

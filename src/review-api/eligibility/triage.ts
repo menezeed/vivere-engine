@@ -34,6 +34,8 @@ export interface TriageInput {
   /** Data de hoje em Londres (AAAA-MM-DD). */
   today: string;
   audience_restriction: AudienceRestriction | null;
+  /** Proposta automática do colector (não é avaliação: só aparece no motivo). */
+  proposed_classification?: string | null;
   /**
    * Proposta de venue da pré-visualização (só leitura), quando o venue ainda não
    * está resolvido. Associação segura a um venue aprovado conta como "venue
@@ -56,6 +58,10 @@ export interface Triage {
    */
   proposed_venue?: { id: string; name: string; status: string; needs_approval: boolean };
 }
+
+const PROPOSAL_PT: Record<string, string> = {
+  confirmed_60plus: '60+ confirmado no texto', likely_suitable: 'provável', unclear: 'incerta', unsuitable: 'não adequada',
+};
 
 const CANCELLED = /\b(cancell?ed|postponed)\b/i;
 
@@ -81,7 +87,9 @@ export function triageActivity(a: TriageInput): Triage {
   }
   // Sem classificação efectiva: nem dataset (ou URL divergente) nem revisão humana válida.
   if (!el?.classification) {
-    reasons.push(el?.status === 'mismatch' ? 'avaliação 60+ não corresponde à fonte actual (URL mudou)' : 'sem avaliação 60+');
+    const proposal = a.proposed_classification ? PROPOSAL_PT[a.proposed_classification] : undefined;
+    reasons.push(el?.status === 'mismatch' ? 'avaliação 60+ não corresponde à fonte actual (URL mudou)'
+      : proposal ? `sem avaliação 60+ (proposta automática: ${proposal}; registar a revisão)` : 'sem avaliação 60+');
   }
   if (el?.classification === 'unclear') reasons.push('elegibilidade incerta: decisão de âmbito ou dados em falta');
   if (el?.classification === 'likely_suitable') reasons.push('60+ provável mas não confirmado: registar a revisão de elegibilidade');

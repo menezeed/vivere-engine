@@ -55,6 +55,8 @@ export interface ActivityKeyRow {
   occurrence_count?: number;
   last_date?: string | null;
   has_recurrence_text?: boolean;
+  /** Classe da proposta automática do colector (raw_payload.eligibility_proposal), se houver. */
+  proposed_classification?: string | null;
   audience_restriction?: import('../eligibility/audienceRestriction').AudienceRestriction | null;
 }
 
@@ -196,7 +198,7 @@ export class ActivityReviewRepository {
     const { data, error, count } = await this.db
       .schema('staging')
       .from('activities_staging')
-      .select('id, product_key, proposal_status, venue_resolution_status, raw_activity_items!inner ( title, source_key, source_item_id, external_url, occurrences, recurrence_text_hint, when_text:raw_payload->>when_text, restricted_audience:raw_payload->restricted_audience )', { count: 'exact' })
+      .select('id, product_key, proposal_status, venue_resolution_status, raw_activity_items!inner ( title, source_key, source_item_id, external_url, occurrences, recurrence_text_hint, when_text:raw_payload->>when_text, proposed_classification:raw_payload->eligibility_proposal->>classification, restricted_audience:raw_payload->restricted_audience )', { count: 'exact' })
       .eq('product_key', productKey)
       .order('id', { ascending: true })
       .range(0, limit - 1);
@@ -217,6 +219,7 @@ export class ActivityReviewRepository {
         venue_resolution_status: (r as Record<string, unknown>)['venue_resolution_status'] as string,
         ...scheduleFacts(parseOccurrences(raw['occurrences']) ?? [], raw['recurrence_text_hint'], raw['when_text']),
         title: (raw['title'] as string | undefined) ?? null,
+        proposed_classification: (raw['proposed_classification'] as string | null | undefined) ?? null,
         audience_restriction: parseAudienceRestriction(raw['restricted_audience']),
       };
     });

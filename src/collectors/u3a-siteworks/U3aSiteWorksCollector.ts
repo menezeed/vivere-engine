@@ -23,6 +23,7 @@ import type { ActivityCollectorContract, VenueCollectorContract } from '../../pe
 import type { PostcodesIoClient, PostcodeGeo } from '../geocoding/PostcodesIoClient';
 import type { U3aApiClient, U3aWpItem } from './U3aApiClient';
 import type { U3aSourceConfig } from './config';
+import { proposeEligibility, EXPLICIT_60PLUS } from '../../review-api/eligibility/proposal';
 import {
   extractUkPostcode, htmlToText, isActiveGroupStatus, isCancelledTitle, isOnlineVenue, isPrivateVenue,
   isUnspecifiedVenue, normaliseApiTime, parseEventVenue, parseGroupFields, parseVenueAddress,
@@ -163,6 +164,22 @@ export class U3aSiteWorksCollector {
   }
 
   /**
+   * Proposta automática de elegibilidade 60+ (só para itens NOVOS: os existentes
+   * não são reescritos). Mesmo módulo e critérios da FiSH e da curadoria; só
+   * título e categorias (a descrição u3a não é copiada: tem contactos). É uma
+   * PROPOSTA: entra na triagem como tal e pré-preenche a revisão humana.
+   */
+  private eligibilityProposal(id: string, title: string, kind: 'group' | 'event', categories: string[], link: string | null, hasLocation: boolean, scheduleComplete: boolean) {
+    const explicit = EXPLICIT_60PLUS.exec(title)?.[0] ?? null;
+    return proposeEligibility({
+      source_item_id: id, source_url: link, title, kind, categories,
+      organisation_evidence: this.config.organisation_evidence, membership_required: true,
+      explicit_older: explicit, audience_snippets: [], booking: null, spaces_limited: false, price_text: null,
+      physical_hint: false, has_location: hasLocation, generic_venue: false, schedule_complete: scheduleComplete,
+    });
+  }
+
+  /**
    * Identificador estável do venue na fonte (ex.: "venue:508") quando o nome
    * corresponde a exactamente um registo u3a_venue; null se nenhum ou vários.
    * Usado pela associação de venues (identificador > nome). Só itens novos o
@@ -222,6 +239,7 @@ export class U3aSiteWorksCollector {
           eventdate: date, eventstarttime: e.eventstarttime ?? null, eventendtime: e.eventendtime ?? null,
           eventcategory: category || null, eventgroup: e.eventgroup ? htmlToText(e.eventgroup) : null,
           venue_text: venueText, timezone: this.config.timezone,
+          eligibility_proposal: this.eligibilityProposal(id, title, 'event', category ? [category] : [], e.link ?? null, !!venueText && !isOnlineVenue(venueText), true),
           venue_source_item_id: isOnlineVenue(venueText) ? null : this.venueSourceItemId(venueText, venues),
         },
       });
@@ -245,6 +263,7 @@ export class U3aSiteWorksCollector {
           wp_id: g.id, wp_type: 'u3a_group', link: g.link ?? null, modified_gmt: g.modified_gmt ?? null,
           status_text: fields.Status ?? null, when_text: fields.When ?? null, venue_text: fields.Venue ?? null,
           categories: cats, members_only: true, timezone: this.config.timezone,
+          eligibility_proposal: this.eligibilityProposal(id, title, 'group', cats, g.link ?? null, !!fields.Venue && !isUnspecifiedVenue(fields.Venue), !!fields.When),
           venue_source_item_id: this.venueSourceItemId(fields.Venue, venues),
         },
       });
