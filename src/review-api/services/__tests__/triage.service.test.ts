@@ -125,3 +125,26 @@ describe('triagem na listagem', () => {
     expect(res.triage_counts).toBeUndefined();
   });
 });
+
+describe('triagem com propostas de venue (só leitura)', () => {
+  it('lida uma vez por listagem; associação segura a venue aprovado deixa a actividade pronta', async () => {
+    const unresolvedKeys = KEYS.map(k => (k.id === 'R2' ? { ...k, venue_resolution_status: 'unresolved' } : k));
+    const venueProposals = vi.fn(async () => new Map([['R2', { outcome: 'safe' as const, venue_id: 'v-etna', venue_status: 'approved', venue_name: 'ETNA', needs_approval: false, reason: '' }]]));
+    const repo = {
+      list: vi.fn(async () => ({ items: unresolvedKeys.map(asRow), page: 1, pageSize: 50, totalItems: unresolvedKeys.length, totalPages: 1 })),
+      keysForProduct: vi.fn(async () => unresolvedKeys), getById: vi.fn(), updateStatus: vi.fn(), markPromoted: vi.fn(),
+    };
+    const reviews: IEligibilityReviewRepository = {
+      listByActivity: vi.fn(async () => []), latestByActivityIds: vi.fn(async (ids: readonly string[]) => new Map([...REVIEWS].filter(([id]) => ids.includes(id)))),
+      latestByProduct: vi.fn(async () => REVIEWS), insert: vi.fn(),
+    };
+    const svc = new ReviewService({} as VenueReviewRepository, repo as unknown as ActivityReviewRepository,
+      { index, expose: true, reviews, venueProposals }, () => new Date('2026-12-08T12:00:00Z'));
+    const res = await svc.listActivities({ product_key: UK, withTriage: true });
+    const r2 = res.items.find(i => i.id === 'R2')!.triage!;
+    expect(r2.group).toBe('ready');
+    expect(r2.checks).toContain('venue proposto: ETNA (associação segura, ainda por gravar)');
+    expect(venueProposals).toHaveBeenCalledTimes(1);
+    expect(repo.updateStatus).not.toHaveBeenCalled();
+  });
+});
