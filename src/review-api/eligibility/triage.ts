@@ -34,6 +34,12 @@ export interface TriageInput {
   /** Data de hoje em Londres (AAAA-MM-DD). */
   today: string;
   audience_restriction: AudienceRestriction | null;
+  /**
+   * Proposta de venue da pré-visualização (só leitura), quando o venue ainda não
+   * está resolvido. Associação segura a um venue aprovado conta como "venue
+   * resolvido" para a triagem (a escrita continua a exigir autorização).
+   */
+  venue_proposal?: { outcome: 'safe' | 'review' | 'not_found' | 'kept'; venue_name: string | null; needs_approval: boolean; reason: string } | null;
   /** Elegibilidade efectiva (revisão humana válida > auditoria); null = produto sem auditoria. */
   eligibility: Pick<EligibilitySummary, 'status' | 'classification' | 'availability' | 'approval_allowed' | 'human_review'> | null;
 }
@@ -79,7 +85,14 @@ export function triageActivity(a: TriageInput): Triage {
   if (a.audience_restriction) reasons.push(a.audience_restriction.label);
   if (el?.availability === 'closed') reasons.push('inscrições fechadas na fonte');
   if (el?.classification && (el.availability === 'unknown' || el.availability === null)) reasons.push('disponibilidade por confirmar');
-  if (a.venue_resolution_status !== 'matched') reasons.push(VENUE_PT[a.venue_resolution_status] ?? `venue: ${a.venue_resolution_status}`);
+  if (a.venue_resolution_status !== 'matched') {
+    const vp = a.venue_proposal;
+    if (vp?.outcome === 'safe' && !vp.needs_approval) checks.push(`venue proposto: ${vp.venue_name} (associação segura, ainda por gravar)`);
+    else if (vp?.outcome === 'safe') reasons.push(`venue proposto ${vp.venue_name}: o venue ainda está por aprovar`);
+    else if (vp?.outcome === 'review') reasons.push(`venue a rever: ${vp.reason}`);
+    else if (vp?.outcome === 'not_found') reasons.push(`venue: ${vp.reason}`);
+    else reasons.push(VENUE_PT[a.venue_resolution_status] ?? `venue: ${a.venue_resolution_status}`);
+  }
   if (a.occurrence_count === 0 && !a.has_recurrence_text) reasons.push('sem horário');
   else if (past) reasons.push(`sem datas futuras na fonte (última: ${a.last_date}); confirmar se continua`);
 
