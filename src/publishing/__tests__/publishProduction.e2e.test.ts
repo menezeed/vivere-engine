@@ -96,15 +96,23 @@ describe('publicador staging → produção (isolado)', () => {
   });
 
   it('rollback: arquiva (não apaga) a linha publicada e esconde-a da vista', async () => {
-    const w = world();
-    await executeApprovedPublication(w.clients, UK, ['sa-ok'], () => NOW);
-    const id = w.prod.rows('public.activities')[33]!['id'] as string;
-    const r = await rollbackProductionPublication(new PublicActivityRepository(w.clients.productionDb), [id]);
-    expect(r.archived).toBe(1);
-    const row = w.prod.rows('public.activities').find((x) => x['id'] === id)!;
-    expect(row['engine_status']).toBe('archived');
-    expect((row['end_date'] as string) < '2026-12-07').toBe(true);
-    expect(w.prod.rows('public.activities')).toHaveLength(34);
+    // PublicActivityRepository.archive() lê o relógio real (new Date()); sem relógio fixo, a comparação
+    // com a data de referência abaixo passava a falhar a partir de 2026-12-08. Fixa-se só Date em NOW.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      const w = world();
+      await executeApprovedPublication(w.clients, UK, ['sa-ok'], () => NOW);
+      const id = w.prod.rows('public.activities')[33]!['id'] as string;
+      const r = await rollbackProductionPublication(new PublicActivityRepository(w.clients.productionDb), [id]);
+      expect(r.archived).toBe(1);
+      const row = w.prod.rows('public.activities').find((x) => x['id'] === id)!;
+      expect(row['engine_status']).toBe('archived');
+      expect((row['end_date'] as string) < '2026-12-07').toBe(true);
+      expect(w.prod.rows('public.activities')).toHaveLength(34);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('publishToProduction: gate falhado ou lista diferente → recusa sem chamar connect; todos OK → connect e publica', async () => {
