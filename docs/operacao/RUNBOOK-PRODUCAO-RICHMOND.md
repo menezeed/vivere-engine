@@ -97,12 +97,19 @@ Nenhum valor passa pelo chat nem pelo Claude.
 
 ## Fase E — PR de activação (código; o único passo que liga o publicador)
 
-O que falta no código:
-- CLI que lê `PROD_PUBLISHER_JWT` e `STAGING_SUPABASE_SERVICE_KEY` só do Environment `production`;
-- montagem dos gates: estado da CI na `main`, relatório da última simulação (catálogo verificado, 0 confirmados), hora do backup da fase A como input da execução aprovada, pré-visualização da lista do PO;
+No código (PR da Fase E):
+- `.github/workflows/publish-production.yml`: só manual, só da `main`, Environment `production` (espera a aprovação de outro revisor). Modos `verificar` (avalia todos os gates com dados reais, não escreve) e `publicar`.
+- `scripts/publish-production.ts`: lê `STAGING_SUPABASE_SERVICE_KEY` (staging, pelo envGuard) e `PROD_PUBLISHER_JWT` (produção, com a chave publishable como apikey); nunca service_role.
+- `src/publishing/productionPublishRun.ts`: monta os gates a partir de leituras:
+  - gate 1: CI do commit na `main` (evento push, só `success`);
+  - gate 2: a simulação indicada (Richmond semanal, `simulacao`, `main`, success, ≤ 24 h), com catálogo lido e 0 duplicados confirmados entre as actividades da lista;
+  - gate 3: fim do dump, SHA do manifesto e restauro ACEITE do backup v5 (≤ 24 h);
+  - gate 4: pré-visualização da lista do PO no staging (`promoted`, elegibilidade efectiva `confirmed_60plus` como no Admin, coordenadas) e o número esperado;
+  - gate 5: primeira publicação = 1; segregação: aprovador do Environment ≠ quem dispara; JWT com o papel mínimo e não expirado.
 - `PRODUCTION_PUBLISH_ENABLED = true`.
+- Em `publicar`, depois da escrita: `checkFirstPublication` (GO/NO-GO) no relatório do run. **Sem rollback automático.**
 
-Merge só com autorização. Os testes `publishProduction.e2e` e `productionPublishGates` têm de passar.
+Merge só com autorização. Os testes `publishProduction.e2e`, `productionPublishGates` e `productionPublishRun` têm de passar.
 
 ## Fase F — Primeira atividade e decisão humana (staging)
 
@@ -126,8 +133,12 @@ Candidata: `7430d092-eef9-49c2-982c-633c7579f895`, "FLexercise Over 60s" (Greenw
 ## Fase G — Primeira publicação (1 actividade)
 
 1. **Pré-check:** simulação nova → `linhas=44 legadas=43 sha256=cde0b9df…ce5d2`.
-2. **Execução:** dispara o workflow de publicação, com a lista do PO = `["7430d092-eef9-49c2-982c-633c7579f895"]`, e o PO aprova no Environment.
-3. **Pós-check:** `checkFirstPublication({ …, approvedStagingId: '7430d092-…', expectedLegacyCount: 43, centre: { lat: 51.4613, lng: -0.3037 }, radiusKm: 15, timeZone: 'Europe/London' })` sem falhas.
+2. **Execução:** primeiro `modo=verificar`, depois `modo=publicar`, com os mesmos valores. Dispara quem NÃO é o aprovador; o PO aprova no Environment.
+   **Administrador único** (`menezeed` dispara e aprova): acrescentar à mão `-f autoaprovacao='AUTORIZO PUBLICAR COMO ADMINISTRADOR UNICO'`. Sem a frase exacta, ou noutra conta, o gate de segregação recusa; todos os outros gates mantêm-se.
+   ```
+   gh workflow run publish-production.yml --ref main -f modo=verificar      -f staging_ids='["7430d092-eef9-49c2-982c-633c7579f895"]' -f expected_count=1 -f max_activities=1      -f simulacao_run_id=<run do pré-check> -f backup_fim_utc=<fim do dump>      -f backup_manifesto_sha256=<sha do manifesto> -f backup_restauro_aceite=true -f expected_legacy=43
+   ```
+3. **Pós-check:** `checkFirstPublication({ …, approvedStagingId: '7430d092-…', expectedLegacyCount: 43, centre: { lat: 51.4613, lng: -0.3037 }, radiusKm: 15, timeZone: 'Europe/London' })` sem falhas; o workflow corre-o e escreve `aceitacao: GO|NO-GO` em `publicacao.json`.
    - Depois: simulação nova → `catalog-fingerprint.ts … --exclude=<id novo>` → `linhas=44 legadas=43`, com o mesmo sha256.
 4. **Rollback:** `rollbackProductionPublication(repo, [<id novo>])`. Arquiva a linha (`engine_status = archived`, `end_date` no passado) e não apaga nada.
 

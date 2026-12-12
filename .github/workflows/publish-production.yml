@@ -1,0 +1,184 @@
+name: Publicação em produção (manual, aprovada)
+
+# Fase E/G do RUNBOOK-PRODUCAO-RICHMOND. SÓ manual (workflow_dispatch), SÓ a partir
+# da main e SÓ no Environment `production`: o job espera a aprovação de um revisor
+# do Environment, que tem de ser outra pessoa (gate de segregação). Excepção do
+# administrador único (menezeed): pode disparar e aprovar, só escrevendo à mão no
+# input autoaprovacao a frase "AUTORIZO PUBLICAR COMO ADMINISTRADOR UNICO" (sem
+# valor por omissão); a aprovação no Environment e todos os outros gates mantêm-se.
+# Nada é agendado. O publicador lê a fila revista no STAGING e escreve na PRODUÇÃO com
+# o papel vivere_engine_publisher (PROD_PUBLISHER_JWT); nunca service_role.
+#
+#   verificar  avalia todos os gates com dados reais; não escreve nada (por omissão)
+#   publicar   o mesmo e, só se todos passarem, publica a lista EXACTA do PO
+#
+# Sem rollback automático: um NO-GO fica no relatório; o rollback é decisão do PO.
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'verificar (nada é escrito) | publicar'
+        type: choice
+        options: [verificar, publicar]
+        default: verificar
+      staging_ids:
+        description: 'Lista do PO: array JSON de ids de staging.activities_staging'
+        type: string
+        required: true
+      expected_count:
+        description: 'Nº de actividades que o PO espera na pré-visualização'
+        type: string
+        required: true
+      max_activities:
+        description: 'Limite de actividades nesta execução (primeira publicação: 1)'
+        type: string
+        default: '1'
+      simulacao_run_id:
+        description: 'Run da simulação de pré-check (Richmond semanal, modo simulacao, na main, ≤ 24 h)'
+        type: string
+        required: true
+      backup_fim_utc:
+        description: 'Fim do dump do backup v5 da produção (ISO 8601 UTC)'
+        type: string
+        required: true
+      backup_manifesto_sha256:
+        description: 'SHA-256 do manifesto do backup v5'
+        type: string
+        required: true
+      backup_restauro_aceite:
+        description: 'O restauro de teste desse backup foi ACEITE'
+        type: boolean
+        default: false
+      expected_legacy:
+        description: 'Linhas legadas esperadas na produção (aceitação da 1.ª publicação)'
+        type: string
+        default: '43'
+      autoaprovacao:
+        description: 'Só o administrador único, se disparar e aprovar: escrever AUTORIZO PUBLICAR COMO ADMINISTRADOR UNICO (vazio = segregação normal)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publicar:
+    name: Produção (${{ inputs.modo }})
+    if: github.repository == 'menezeed/vivere-engine' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    concurrency:
+      group: production-publish
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OUT: publicacao-out
+      MODO: ${{ inputs.modo }}
+      STAGING_IDS: ${{ inputs.staging_ids }}
+      EXPECTED_COUNT: ${{ inputs.expected_count }}
+      MAX_ACTIVITIES: ${{ inputs.max_activities }}
+      SIM_RUN: ${{ inputs.simulacao_run_id }}
+      BACKUP_FIM_UTC: ${{ inputs.backup_fim_utc }}
+      BACKUP_MANIFESTO_SHA256: ${{ inputs.backup_manifesto_sha256 }}
+      BACKUP_RESTAURO_ACEITE: ${{ inputs.backup_restauro_aceite }}
+      EXPECTED_LEGACY: ${{ inputs.expected_legacy }}
+      AUTOAPROVACAO: ${{ inputs.autoaprovacao }}
+      TRIGGERED_BY: ${{ github.triggering_actor }}
+      ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+      # Leitura da fila: staging fixo (o envGuard só aceita este URL e recusa a produção).
+      VIVERE_ENV: staging
+      SUPABASE_URL: https://jvtcgomwbfojsttepcfc.supabase.co
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Validar entradas e segredos (sem mostrar valores)
+        env:
+          S1: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+          S2: ${{ secrets.PROD_PUBLISHER_JWT }}
+          S3: ${{ secrets.PROD_CATALOG_PUBLISHABLE_KEY }}
+        run: |
+          set -eu
+          [ -z "${VIVERE_PRODUCTION_CONFIRM:-}" ] || { echo "::error::VIVERE_PRODUCTION_CONFIRM não pode existir"; exit 1; }
+          [[ "$EXPECTED_COUNT" =~ ^[0-9]+$ ]] || { echo "::error::expected_count tem de ser inteiro"; exit 1; }
+          [[ "$MAX_ACTIVITIES" =~ ^[1-9][0-9]*$ ]] || { echo "::error::max_activities tem de ser inteiro >= 1"; exit 1; }
+          [[ "$EXPECTED_LEGACY" =~ ^[0-9]+$ ]] || { echo "::error::expected_legacy tem de ser inteiro"; exit 1; }
+          [[ "$SIM_RUN" =~ ^[0-9]+$ ]] || { echo "::error::simulacao_run_id tem de ser o número do run"; exit 1; }
+          [[ "$BACKUP_MANIFESTO_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::backup_manifesto_sha256 inválido"; exit 1; }
+          [ -n "$S1" ] || { echo "::error::STAGING_SUPABASE_SERVICE_KEY em falta"; exit 1; }
+          [ -n "$S2" ] || { echo "::error::PROD_PUBLISHER_JWT em falta no Environment production"; exit 1; }
+          [ -n "$S3" ] || { echo "::error::PROD_CATALOG_PUBLISHABLE_KEY em falta"; exit 1; }
+          echo "modo=$MODO; lista=$STAGING_IDS; esperado=$EXPECTED_COUNT; limite=$MAX_ACTIVITIES; autoaprovacao=${AUTOAPROVACAO:-(não declarada)}; disparou=$TRIGGERED_BY; segredos presentes (valores não mostrados)"
+
+      - name: Gate 1 e segregação (CI da main neste commit; aprovador do Environment)
+        id: contexto
+        run: |
+          set -eu
+          ci=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" --jq '.workflow_runs[0] | if . == null then "pending" elif .status != "completed" then "pending" else .conclusion end')
+          aprovador=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/approvals" --jq '[.[] | select(.state == "approved") | select(any(.environments[]; .name == "production")) | .user.login] | last // ""')
+          echo "ci=$ci aprovador=${aprovador:-'(nenhum)'} disparou=$TRIGGERED_BY"
+          echo "ci=$ci" >> "$GITHUB_OUTPUT"
+          echo "aprovador=$aprovador" >> "$GITHUB_OUTPUT"
+
+      - name: Gate 2 (simulação de pré-check)
+        id: sim
+        run: |
+          set -eu
+          meta=$(gh api "repos/$REPO/actions/runs/$SIM_RUN" --jq '[.path, .head_branch, .status, .conclusion, .created_at] | @tsv')
+          IFS=$'\t' read -r path branch status conclusion created <<< "$meta"
+          [ "$path" = .github/workflows/ingest-richmond-staging.yml ] || { echo "::error::o run $SIM_RUN não é do Richmond semanal"; exit 1; }
+          [ "$branch" = main ] && [ "$status" = completed ] && [ "$conclusion" = success ] || { echo "::error::simulação tem de ser da main e success ($branch/$status/$conclusion)"; exit 1; }
+          age=$(( $(date -u +%s) - $(date -u -d "$created" +%s) ))
+          [ "$age" -le 86400 ] || { echo "::error::simulação com mais de 24 h ($created)"; exit 1; }
+          mkdir -p sim
+          gh run download "$SIM_RUN" --repo "$REPO" --dir sim --pattern 'richmond-simulacao-*'
+          dir=$(find sim -mindepth 1 -maxdepth 1 -type d | head -1)
+          [ -n "$dir" ] || { echo "::error::artefacto da simulação não encontrado"; exit 1; }
+          npx tsx scripts/catalog-fingerprint.ts "$dir/catalogo-publicado.json" || true
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Publicador (gates → escrita só se todos passarem)
+        env:
+          SUPABASE_SERVICE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+          PROD_PUBLISHER_JWT: ${{ secrets.PROD_PUBLISHER_JWT }}
+          PROD_CATALOG_PUBLISHABLE_KEY: ${{ secrets.PROD_CATALOG_PUBLISHABLE_KEY }}
+          CI_CONCLUSION: ${{ steps.contexto.outputs.ci }}
+          APPROVED_BY: ${{ steps.contexto.outputs.aprovador }}
+          SIM_DIR: ${{ steps.sim.outputs.dir }}
+        run: |
+          set -u
+          mkdir -p "$OUT"
+          npx tsx scripts/publish-production.ts 2>&1 | tee "$OUT/saida.log"
+          code=${PIPESTATUS[0]}
+          [ ! -f "$OUT/publicacao.json" ] || { echo '```json'; cat "$OUT/publicacao.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Verificar que nenhum ficheiro contém segredos
+        id: sem_chave
+        if: always()
+        env:
+          S1: ${{ secrets.STAGING_SUPABASE_SERVICE_KEY }}
+          S2: ${{ secrets.PROD_PUBLISHER_JWT }}
+        run: |
+          [ -d "$OUT" ] || exit 0
+          for s in "$S1" "$S2"; do
+            [ -z "$s" ] || ! grep -rqF -- "$s" "$OUT" || { echo "::error::um segredo apareceu nos relatórios; artefacto NÃO publicado"; exit 1; }
+          done
+
+      - name: Guardar relatório (90 dias)
+        if: always() && steps.sem_chave.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: publicacao-${{ inputs.modo }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: publicacao-out/
+          if-no-files-found: ignore
+          retention-days: 90

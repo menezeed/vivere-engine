@@ -12,7 +12,7 @@ import { MemoryDb } from './fakes/memorySupabase';
 import { executeApprovedPublication, publishToProduction, rollbackProductionPublication } from '../publishProduction';
 import { PublicActivityRepository } from '../repositories/impl/PublicActivityRepository';
 import { PublishableActivityRepository } from '../repositories/impl/PublishableActivityRepository';
-import { PRODUCTION_PUBLISHER_ROLE, type ProductionPublishGateInput } from '../productionPublishGates';
+import { PRODUCTION_PUBLISHER_ROLE, SELF_APPROVAL_PHRASE, SINGLE_ADMIN_LOGIN, type ProductionPublishGateInput } from '../productionPublishGates';
 import { checkFirstPublication } from '../firstPublicationAcceptance';
 
 const UK = 'vivere-60-plus-uk-test';
@@ -96,34 +96,61 @@ describe('publicador staging → produção (isolado)', () => {
   });
 
   it('rollback: arquiva (não apaga) a linha publicada e esconde-a da vista', async () => {
-    const w = world();
-    await executeApprovedPublication(w.clients, UK, ['sa-ok'], () => NOW);
-    const id = w.prod.rows('public.activities')[33]!['id'] as string;
-    const r = await rollbackProductionPublication(new PublicActivityRepository(w.clients.productionDb), [id]);
-    expect(r.archived).toBe(1);
-    const row = w.prod.rows('public.activities').find((x) => x['id'] === id)!;
-    expect(row['engine_status']).toBe('archived');
-    expect((row['end_date'] as string) < '2026-12-07').toBe(true);
-    expect(w.prod.rows('public.activities')).toHaveLength(34);
+    // PublicActivityRepository.archive() lê o relógio real (new Date()); sem relógio fixo, a comparação
+    // com a data de referência abaixo passava a falhar a partir de 2026-12-08. Fixa-se só Date em NOW.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      const w = world();
+      await executeApprovedPublication(w.clients, UK, ['sa-ok'], () => NOW);
+      const id = w.prod.rows('public.activities')[33]!['id'] as string;
+      const r = await rollbackProductionPublication(new PublicActivityRepository(w.clients.productionDb), [id]);
+      expect(r.archived).toBe(1);
+      const row = w.prod.rows('public.activities').find((x) => x['id'] === id)!;
+      expect(row['engine_status']).toBe('archived');
+      expect((row['end_date'] as string) < '2026-12-07').toBe(true);
+      expect(w.prod.rows('public.activities')).toHaveLength(34);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('publishToProduction: desactivado no código → recusa sem chamar connect (nenhum cliente, nenhuma escrita)', async () => {
+  it('publishToProduction: gate falhado ou lista diferente → recusa sem chamar connect; todos OK → connect e publica', async () => {
     const connect = vi.fn();
     const gates: ProductionPublishGateInput = {
       productKey: UK, ci: { onMain: true, conclusion: 'success' },
       weeklyRun: { resultado: 'OK', catalogo: 'catalogo-publicado.json', confirmadosEntrePromovidas: 0 },
       backup: { verified: true, takenAt: new Date('2026-12-07T02:00:00Z') },
       preview: [{ stagingId: 'sa-ok', productKey: UK, proposalStatus: 'promoted', eligibility: 'confirmed_60plus', venueHasCoordinates: true }],
-      expectedCountByPO: 1, firstPublication: true, maxActivities: 1, approvedBy: 'po', triggeredBy: 'operador',
+      expectedCountByPO: 1, firstPublication: true, maxActivities: 1, approvedBy: 'po', triggeredBy: 'operador', selfApprovalAck: null,
       readUrl: 'https://jvtcgomwbfojsttepcfc.supabase.co', writeUrl: 'https://ccpqngyupukdefaqvzgl.supabase.co',
       writeRole: PRODUCTION_PUBLISHER_ROLE, now: NOW,
     };
-    const out = await publishToProduction({ gates, approvedStagingIds: ['sa-ok'], connect });
-    expect(out.status).toBe('refused');
+    const out = await publishToProduction({ gates: { ...gates, approvedBy: 'operador' }, approvedStagingIds: ['sa-ok'], connect });
+    expect(out.status === 'refused' && out.gates.falhas).toEqual(['segregação: quem aprova não pode ser quem dispara']);
     expect(connect).not.toHaveBeenCalled();
     const out2 = await publishToProduction({ gates, approvedStagingIds: ['sa-ok', 'sa-promovida-nao-aprovada'], connect });
     expect(out2.status === 'refused' && out2.gates.falhas).toContain('lista aprovada pelo PO diferente da pré-visualização');
     expect(connect).not.toHaveBeenCalled();
+
+    const w = world();
+    const ok = await publishToProduction({ gates, approvedStagingIds: ['sa-ok'], connect: async () => w.clients, clock: () => NOW });
+    expect(ok.status).toBe('published');
+    expect(ok.status === 'published' && ok.summary.metrics).toMatchObject({ activitiesPublished: 1, venuesPublished: 1 });
+    expect(w.prod.rows('public.activities')).toHaveLength(34);
+
+    // Administrador único: dispara e aprova só com a frase; publica uma vez e nunca duplica.
+    const self = { ...gates, triggeredBy: SINGLE_ADMIN_LOGIN, approvedBy: SINGLE_ADMIN_LOGIN };
+    const semFrase = await publishToProduction({ gates: self, approvedStagingIds: ['sa-ok'], connect });
+    expect(semFrase.status === 'refused' && semFrase.gates.falhas).toEqual(['segregação: quem aprova não pode ser quem dispara']);
+    expect(connect).not.toHaveBeenCalled();
+    const w2 = world();
+    const comFrase = { ...self, selfApprovalAck: SELF_APPROVAL_PHRASE };
+    const pub = await publishToProduction({ gates: comFrase, approvedStagingIds: ['sa-ok'], connect: async () => w2.clients, clock: () => NOW });
+    expect(pub.status === 'published' && pub.summary.metrics?.activitiesPublished).toBe(1);
+    const again = await publishToProduction({ gates: comFrase, approvedStagingIds: ['sa-ok'], connect: async () => w2.clients, clock: () => NOW });
+    expect(again.status === 'published' && again.summary.metrics?.activitiesPublished).toBe(0);
+    expect(w2.prod.rows('public.activities')).toHaveLength(34);
   });
 });
 

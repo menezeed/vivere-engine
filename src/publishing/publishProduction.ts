@@ -1,11 +1,11 @@
 /**
  * Publicador ENTRE PROJECTOS (lê a fila revista no staging, escreve o
- * catálogo na produção). PREPARADO E DESACTIVADO.
+ * catálogo na produção). Activado na Fase E; único comando: scripts/publish-production.ts.
  *
  * Ordem fixa, a falhar fechado:
- *   1. evaluateProductionPublishGates(): com PRODUCTION_PUBLISH_ENABLED = false
- *      recusa SEMPRE, antes de `connect()`. Nenhum cliente é criado e nenhum
- *      pedido de rede é feito;
+ *   1. evaluateProductionPublishGates(): qualquer gate falhado (ou
+ *      PRODUCTION_PUBLISH_ENABLED = false) recusa, antes de `connect()`. Nenhum
+ *      cliente é criado e nenhum pedido de rede é feito;
  *   2. só depois, `connect()` devolve os dois clientes (injectado: este módulo
  *      não lê variáveis de ambiente nem conhece chaves);
  *   3. a escrita fica restrita à lista EXACTA de stagingIds aprovada pelo PO
