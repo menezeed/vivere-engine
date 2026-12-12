@@ -36,6 +36,17 @@
  REGISTADA em APPLIED.sha256 (REF Level 2 do PO, 2026-12-03, commit próprio). A 0033 e o seu rollback
  ficam congelados: a guarda da CI falha se forem alterados. Se o rollback for executado no staging,
  retirar as duas linhas do manifesto no mesmo ciclo.)
+(0036: Discovery Hub — excepção estreita em guard_activities_update para o papel vivere_hub_publisher
+ (só dentro de public.vivere_hub_publication, só linhas product_key='discovery_hub' ligadas em
+ vivere_hub_private.links; todos os outros chamadores mantêm o texto da 0020). PROPOSTA, NÃO APLICADA em
+ nenhum ambiente. ORDEM: vivere-discovery-hub db/hub-publication.sql → 0036. Rollback antes de
+ db/hub-publication.uninstall.sql. Exige revisão do Engine, autorização própria, backup ≤ 24 h e ensaio
+ numa cópia descartável da produção (vivere-discovery-hub reports/direct-publication/).
+ Corpo normalizado da guarda: 0020 = 0907e30220725862edb3497a9b42bb98; depois da 0036 = e0b9dfef3071e783d9e7509c8b79e866.
+ DEPENDÊNCIA 0026/0027: a 0027 (P1, V), o rollback da 0027 (R1, R4) e o rollback da 0026 (R1, R4) exigem o
+ corpo exacto da 0020 e ABORTAM sem alterações enquanto a 0036 estiver instalada. Para aplicar a 0027 ou
+ reverter a 0026 com o Hub instalado: (1) db/hub-publication.rollback.sql; (2) rollback da 0036;
+ (3) 0027 ou rollback da 0026; (4) 0036 de novo; (5) repor o acesso do Hub (OPERATIONS.md §7 do Hub).)
 
 Numérica, estrita. Nenhum *runner* automatizado de migrações foi
 encontrado neste repositório (Activity 16/26, Fase 16C.4) — a aplicação
