@@ -43,6 +43,8 @@ where (end_date is null
 comment on view public.active_activities is
   'Actividades activas para o app. Filtro pela data civil de America/Sao_Paulo (0029); colunas e ACL do baseline 0000.';
 
+drop trigger activities_anchor_confirms_session on public.activities;
+drop function public.activities_anchor_confirms_session();
 alter table public.activities drop constraint activities_unconfirmed_has_pattern;
 alter table public.activities drop column next_session_confirmed;
 

@@ -22,7 +22,9 @@
 --   3. public.active_activities_v2 (read by app versions that understand the flag): the same rows as the 0029 view,
 --      unconfirmed ones included, with the same projection plus next_session_confirmed. security_invoker, SELECT only
 --      to anon and authenticated (least privilege; active_activities keeps its own ACL, CREATE OR REPLACE preserves it).
---   No trigger, policy, function, grant on tables, or row is changed.
+--   4. Trigger activities_anchor_confirms_session (BEFORE INSERT/UPDATE): a fortnightly row with a start_date (its
+--      anchor, a confirmed session) is always confirmed, whoever sets the date.
+--   No existing trigger, policy, function, grant on tables, or row is changed.
 --
 -- PRECONDITIONS (abort before any change)
 --   P1 run as postgres; P2 the column and active_activities_v2 do not exist; P3 active_activities is the 0029 view
@@ -85,6 +87,21 @@ alter table public.activities add constraint activities_unconfirmed_has_pattern 
       and coalesce(cardinality(recurrence_days), 0) > 0 and recurrence_time is not null)) not valid;
 alter table public.activities validate constraint activities_unconfirmed_has_pattern;
 
+-- A fortnightly activity's start_date is its anchor: a confirmed session. Whoever sets it (Admin of any version, the Hub,
+-- the SQL editor) also confirms the next session, so a verified date always clears the unconfirmed status.
+create function public.activities_anchor_confirms_session() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if new.recurrence_type = 'biweekly' and new.start_date is not null and not new.next_session_confirmed then
+    new.next_session_confirmed := true;
+  end if;
+  return new;
+end
+$$;
+revoke all on function public.activities_anchor_confirms_session() from public, anon, authenticated;
+create trigger activities_anchor_confirms_session before insert or update of start_date, recurrence_type, next_session_confirmed
+  on public.activities for each row execute function public.activities_anchor_confirms_session();
+
 -- Installed app versions: unchanged, without unconfirmed rows.
 create or replace view public.active_activities
 with (security_invoker = true)
@@ -141,6 +158,9 @@ begin
     raise exception '0037 post: active_activities ACL or owner changed';
   end if;
   if exists (select 1 from public.activities where not next_session_confirmed) then raise exception '0037 post: unexpected unconfirmed rows'; end if;
+  if not exists (select 1 from pg_catalog.pg_trigger where tgrelid = 'public.activities'::regclass and tgname = 'activities_anchor_confirms_session' and tgenabled = 'O') then
+    raise exception '0037 post: trigger activities_anchor_confirms_session missing';
+  end if;
 end
 $post$;
 
