@@ -47,6 +47,17 @@
  corpo exacto da 0020 e ABORTAM sem alterações enquanto a 0036 estiver instalada. Para aplicar a 0027 ou
  reverter a 0026 com o Hub instalado: (1) db/hub-publication.rollback.sql; (2) rollback da 0036;
  (3) 0027 ou rollback da 0026; (4) 0036 de novo; (5) repor o acesso do Hub (OPERATIONS.md §7 do Hub).)
+(0037: actividades com padrão conhecido e próxima sessão por confirmar — coluna
+ public.activities.next_session_confirmed (boolean NOT NULL DEFAULT true; false exige weekly/biweekly/monthly/
+ monthly_nth com dias e hora), active_activities passa a excluir as não confirmadas (versões instaladas da app nunca
+ as vêem, logo nunca as mostram como semanais) e nova vista active_activities_v2 (security_invoker, SELECT para anon e
+ authenticated) com as mesmas linhas da 0029 mais a coluna; o trigger activities_anchor_confirms_session confirma
+ a quinzenal que recebe start_date (a âncora é uma sessão confirmada). APLICADA EM PRODUÇÃO a 2026-12-21 (ver APPLIED.sha256).
+ ORDEM: 0037 → vivere-discovery-hub db/unconfirmed-next-session.sql → Admin e app. Rollback: primeiro
+ db/unconfirmed-next-session.rollback.sql do Hub; o rollback da 0037 RECUSA enquanto houver linhas não confirmadas ou
+ enquanto a função do Hub escrever a coluna. ATENÇÃO: o rollback da 0029 (congelado, sem pré-condições) recria a vista
+ SEM o filtro da 0037 — com a 0037 instalada, reverter primeiro a 0037. Ensaiada na base isolada do Hub
+ (tests/unconfirmed-schedule.test.ts). Exige autorização própria, backup ≤ 24 h e ensaio numa cópia descartável.)
 
 Numérica, estrita. Nenhum *runner* automatizado de migrações foi
 encontrado neste repositório (Activity 16/26, Fase 16C.4) — a aplicação
