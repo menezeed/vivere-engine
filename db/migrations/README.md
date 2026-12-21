@@ -52,7 +52,7 @@
  monthly_nth com dias e hora), active_activities passa a excluir as não confirmadas (versões instaladas da app nunca
  as vêem, logo nunca as mostram como semanais) e nova vista active_activities_v2 (security_invoker, SELECT para anon e
  authenticated) com as mesmas linhas da 0029 mais a coluna; o trigger activities_anchor_confirms_session confirma
- a quinzenal que recebe start_date (a âncora é uma sessão confirmada). PROPOSTA, NÃO APLICADA em nenhum ambiente.
+ a quinzenal que recebe start_date (a âncora é uma sessão confirmada). APLICADA EM PRODUÇÃO a 2026-12-21 (ver APPLIED.sha256).
  ORDEM: 0037 → vivere-discovery-hub db/unconfirmed-next-session.sql → Admin e app. Rollback: primeiro
  db/unconfirmed-next-session.rollback.sql do Hub; o rollback da 0037 RECUSA enquanto houver linhas não confirmadas ou
  enquanto a função do Hub escrever a coluna. ATENÇÃO: o rollback da 0029 (congelado, sem pré-condições) recria a vista
